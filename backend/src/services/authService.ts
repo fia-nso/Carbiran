@@ -45,13 +45,13 @@ export class AuthService {
   async login(email: string, password: string) {
     const user = await repo().findOne({ where: { email: email.toLowerCase().trim() } })
     if (!user) {
-      throw Object.assign(new Error('Identifiants incorrects'), { status: 401 })
+      throw Object.assign(new Error('Identifiant ou mot de passe incorrect'), { status: 401 })
     }
     if (!user.password_hash) {
       throw new Error('Mot de passe non configuré')
     }
     if (!(await bcrypt.compare(password, user.password_hash))) {
-      throw Object.assign(new Error('Identifiants incorrects'), { status: 401 })
+      throw Object.assign(new Error('Identifiant ou mot de passe incorrect'), { status: 401 })
     }
 
     const payload: JwtPayload = {
@@ -147,7 +147,8 @@ export class AuthService {
       throw new Error('Mot de passe non configuré')
     }
     if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
-      throw Object.assign(new Error('Mot de passe actuel incorrect'), { status: 401 })
+      // 400 et non 401 : la session est valide, le front ne doit pas déconnecter
+      throw httpError(400, 'Ancien mot de passe incorrect')
     }
     const hash = await bcrypt.hash(newPassword, 10)
     await repo().update(userId, { password_hash: hash })

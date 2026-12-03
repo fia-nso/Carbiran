@@ -10,7 +10,6 @@ import { useAuthContext } from "../context/AuthProvider";
 const ProtectedRoute: React.FC = () => {
   const { user, loading } = useAuthContext();
   const location = useLocation();
-  const token = localStorage.getItem('carbiran_token');
 
   if (loading) {
     return (
@@ -20,7 +19,7 @@ const ProtectedRoute: React.FC = () => {
     );
   }
 
-  if (!user && !token) {
+  if (!user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 

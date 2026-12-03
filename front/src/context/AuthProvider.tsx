@@ -6,7 +6,6 @@ import type { User } from "@/types";
 type UseAuthReturn = {
   user: User | null;
   loading: boolean;
-  error: string | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;

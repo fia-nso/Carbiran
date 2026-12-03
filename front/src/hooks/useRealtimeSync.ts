@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { canAutoRequest } from "@/lib/session";
 
 const POLL_MS = 30_000;
 
@@ -16,6 +17,7 @@ export function useRealtimeSync(options: Options) {
 
   useEffect(() => {
     const tick = () => {
+      if (!canAutoRequest()) return;
       optionsRef.current.onDemandesChange?.();
       optionsRef.current.onDvChange?.();
       optionsRef.current.onRavitaillementChange?.();

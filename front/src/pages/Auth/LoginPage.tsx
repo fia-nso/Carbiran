@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from "react-router-dom";
-import useAuth from '../../hooks/useAuth';
+import { useAuthContext } from '@/context/AuthProvider';
+import { apiErrorMessage } from '@/lib/api';
+import { homePathFor } from '@/lib/roles';
+import { readDiag } from '@/lib/session';
 
 function UserIcon() {
   return (
@@ -69,7 +72,14 @@ const LoginPage: React.FC = () => {
   const [isMounted, setIsMounted] = useState(false);
   
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, user } = useAuthContext();
+  // DIAGNOSTIC TEMPORAIRE (bug iPhone) — à retirer
+  const [diag] = useState(readDiag);
+
+  // Une fois l'utilisateur enregistré (jeton compris), on quitte /login.
+  useEffect(() => {
+    if (user) navigate(homePathFor(user), { replace: true });
+  }, [user, navigate]);
 
   useEffect(() => {
     setIsMounted(true);
@@ -88,12 +98,9 @@ const LoginPage: React.FC = () => {
 
     try {
       await login(username, password);
+    } catch (err) {
       if (isMounted) {
-        navigate("/demandes", { replace: true });
-      }
-    } catch (err: any) {
-      if (isMounted) {
-        setError(err?.response?.data?.message ?? err?.message ?? "Échec de la connexion. Veuillez réessayer.");
+        setError(apiErrorMessage(err, "Échec de la connexion. Veuillez réessayer."));
       }
     } finally {
       if (isMounted) {
@@ -206,6 +213,10 @@ const LoginPage: React.FC = () => {
 
            
         </form>
+
+        {diag && (
+          <p className="mt-4 text-center text-xs text-slate-500 break-all">Déconnecté par : {diag}</p>
+        )}
       </div>
  
     </div>

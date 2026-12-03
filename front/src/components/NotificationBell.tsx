@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiGetNotifications, apiMarquerLu, apiMarquerToutesLues } from "@/lib/api";
+import { canAutoRequest } from "@/lib/session";
 import type { Notification } from "@/types";
 
 const MAX_DISPLAYED = 20;
@@ -20,6 +21,7 @@ export default function NotificationBell() {
   // -------------------------------------------------------------------------
 
   const load = useCallback(async () => {
+    if (!canAutoRequest()) return;
     try {
       const data = await apiGetNotifications();
       setNotifications((data as Notification[]) ?? []);

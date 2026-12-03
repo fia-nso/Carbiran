@@ -8,7 +8,8 @@ export function useWebNotifications() {
   }
 
   const showNotification = (title: string, body: string, onClick?: () => void) => {
-    if (Notification.permission !== 'granted') return
+    // Absent de Safari iPhone hors application installée
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
     const notif = new Notification(title, {
       body,
       icon: '/LOGO.webp',

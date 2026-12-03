@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { expireSession, getToken, saveDiag } from '@/lib/session'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 
@@ -7,20 +8,27 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
 })
 
-// Intercepteur requête — ajoute le token automatiquement
+const LOGIN_URL = '/auth/login'
+
+// Intercepteur requête — ajoute le token automatiquement (sauf pour se connecter)
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('carbiran_token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  const token = getToken()
+  if (token && config.url !== LOGIN_URL) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
-// Intercepteur réponse — token expiré ou invalide → /login
+// Intercepteur réponse — ne déconnecte que si l'API refuse le jeton ACTUEL.
+// Un 401 sans jeton, ou avec un ancien jeton, est une réponse tardive : on l'ignore.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && window.location.pathname !== '/login') {
-      localStorage.removeItem('carbiran_token')
-      window.location.href = '/login'
+    const config = error.config
+    if (error.response?.status === 401 && config && config.url !== LOGIN_URL) {
+      const sent = String(config.headers?.Authorization ?? '').replace(/^Bearer /, '')
+      if (sent && sent === getToken()) {
+        saveDiag(`${String(config.method ?? 'get').toUpperCase()} ${config.url}, avec jeton`)
+        expireSession() // les gardes de routes renvoient vers /login
+      }
     }
     return Promise.reject(error)
   }

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import useAuth from "@/hooks/useAuth";
+import { apiErrorMessage } from "@/lib/api";
+import { useAuthContext } from "@/context/AuthProvider";
 import { useNavigate } from "react-router-dom";
 
 interface PasswordInputProps {
@@ -53,7 +54,7 @@ function PasswordInput({
 }
 
 const ChangePasswordPage: React.FC = () => {
-  const { reauthenticateAndUpdatePassword } = useAuth();
+  const { reauthenticateAndUpdatePassword } = useAuthContext();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -88,8 +89,8 @@ const ChangePasswordPage: React.FC = () => {
       await reauthenticateAndUpdatePassword(currentPassword, newPassword);
       setSuccess("Mot de passe mis à jour avec succès !");
       setTimeout(() => navigate("/"), 1300);
-    } catch (err: any) {
-      setError(err?.message ?? "Erreur lors du changement de mot de passe.");
+    } catch (err) {
+      setError(apiErrorMessage(err, "Erreur lors du changement de mot de passe."));
     } finally {
       setLoading(false);
     }
