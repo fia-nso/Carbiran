@@ -42,28 +42,6 @@ const initialFormState: VehiculeFormState = {
   centre: "",
 };
 
-// Compteur d'après le dernier ravitaillement : kilométrage saisi = disponible.
-function libelleCompteur(disponible: boolean | null | undefined): string {
-  if (disponible === true) return "Disponible";
-  if (disponible === false) return "Non disponible";
-  return "—";
-}
-
-function CompteurBadge({ disponible }: { disponible: boolean | null | undefined }) {
-  if (disponible == null) {
-    return <span className="text-gray-400" title="Aucun ravitaillement">—</span>;
-  }
-  return disponible ? (
-    <span className="inline-flex px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200 whitespace-nowrap">
-      Disponible
-    </span>
-  ) : (
-    <span className="inline-flex px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200 whitespace-nowrap">
-      Non disponible
-    </span>
-  );
-}
-
 export default function VehiculePage() {
   const { user } = useAuthContext();
   const {
@@ -174,7 +152,7 @@ export default function VehiculePage() {
 
     const rowsHtml =
       vehicules.length === 0
-        ? '<tr><td colspan="8" class="empty">Aucun vehicule ne correspond aux filtres.</td></tr>'
+        ? '<tr><td colspan="7" class="empty">Aucun vehicule ne correspond aux filtres.</td></tr>'
         : vehicules
             .map(
               (item, index) => `
@@ -186,7 +164,6 @@ export default function VehiculePage() {
                   <td>${escapeHtml(item.chauffeurResponsable || "-")}</td>
                   <td>${escapeHtml(item.zone)}</td>
                   <td>${escapeHtml(item.centre || "-")}</td>
-                  <td>${libelleCompteur(item.compteurDisponible)}</td>
                 </tr>
               `
             )
@@ -330,7 +307,6 @@ export default function VehiculePage() {
                 <th>Chauffeur</th>
                 <th>Zone</th>
                 <th>Centre</th>
-                <th>Compteur</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -471,9 +447,6 @@ export default function VehiculePage() {
                   <th className="px-6 py-4 text-left text-sm font-semibold text-green-800 uppercase tracking-wider">
                     Centre
                   </th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-green-800 uppercase tracking-wider">
-                    Compteur
-                  </th>
                   {!isViewer && (
                     <th className="px-6 py-4 text-center text-sm font-semibold text-green-800 uppercase tracking-wider">
                       Actions
@@ -484,7 +457,7 @@ export default function VehiculePage() {
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan={isViewer ? 7 : 8} className="px-6 py-12 text-center">
+                    <td colSpan={isViewer ? 6 : 7} className="px-6 py-12 text-center">
                       <div className="flex justify-center items-center">
                         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-500"></div>
                         <span className="ml-3 text-gray-600">Chargement des vehicules...</span>
@@ -493,7 +466,7 @@ export default function VehiculePage() {
                   </tr>
                 ) : vehicules.length === 0 ? (
                   <tr>
-                    <td colSpan={isViewer ? 7 : 8} className="px-6 py-12 text-center">
+                    <td colSpan={isViewer ? 6 : 7} className="px-6 py-12 text-center">
                       <div className="text-center">
                         <h3 className="text-lg font-medium text-gray-900">Aucun vehicule</h3>
                         <p className="mt-1 text-gray-500">
@@ -527,9 +500,6 @@ export default function VehiculePage() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-gray-700">{item.centre || "-"}</td>
-                      <td className="px-6 py-4">
-                        <CompteurBadge disponible={item.compteurDisponible} />
-                      </td>
                       {!isViewer && (
                         <td className="px-6 py-4">
                           <div className="flex justify-center gap-2">
@@ -609,10 +579,6 @@ export default function VehiculePage() {
                           {item.centre}
                         </p>
                       )}
-                      <p className="text-sm text-gray-600 flex items-center gap-2">
-                        <span className="font-medium text-gray-700">Compteur : </span>
-                        <CompteurBadge disponible={item.compteurDisponible} />
-                      </p>
                     </div>
                     {!isViewer && (
                       <div className="mt-3 flex gap-2">
