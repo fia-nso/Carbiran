@@ -526,8 +526,10 @@ export class DemandeService {
    * un statut de calcul pour que la Cellule décide elle-même. Lecture seule.
    * Réservé à Admin et MENAGER (la Cellule) — le contrôle d'accès est fait ici.
    */
-  async getHistoriqueVehicules(demandeId: string, role: AppRole) {
-    if (role !== 'Admin' && role !== 'MENAGER') {
+  async getHistoriqueVehicules(demandeId: string, role: AppRole, circuitRole: string | null = null) {
+    const isCellule = role === 'Admin' || role === 'MENAGER'
+    const isDG = role === 'signataire' && circuitRole === 'directeur_general'
+    if (!isCellule && !isDG) {
       throw Object.assign(new Error('Accès refusé'), { status: 403 })
     }
 
@@ -552,6 +554,8 @@ export class DemandeService {
       const base = {
         vehicule_id: dv.vehicule_id,
         matricule: dv.vehicule?.matricule ?? null,
+        /** Statut de la ligne : le badge « Compteur » n'a de sens qu'une fois ravitaillée. */
+        statut: dv.statut,
         date_precedent: null as Date | null,
         km_precedent: null as number | null,
         km_actuel: kmActuel,

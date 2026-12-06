@@ -14,9 +14,12 @@ import {
   CIRCUIT_BONS,
   getCircuitRole,
   getEtatSignature,
+  getQualiteDeblocage,
+  getRolesDeblocables,
   hasAlreadySigned,
+  libelleRoleCircuit,
 } from "@/hooks/useSignatures";
-import type { SignatureSituation, CircuitStep } from "@/hooks/useSignatures";
+import type { SignatureSituation, CircuitStep, QualiteDeblocage } from "@/hooks/useSignatures";
 import { uploadPhoto } from "@/lib/uploadPhoto";
 import { APP_URL } from "@/lib/env";
 import { toNumber, sumBy } from "@/lib/numbers";
@@ -197,6 +200,33 @@ const PHOTO_LABELS: Record<TypePhoto, string> = {
 };
 
 // ---------------------------------------------------------------------------
+// Impression : écrit le HTML dans une iframe cachée et lance l'impression
+// (situation, bons, rapport de consommation).
+// ---------------------------------------------------------------------------
+
+function printHtml(html: string) {
+  const printIframe = document.createElement('iframe');
+  printIframe.style.position = 'fixed';
+  printIframe.style.right = '0';
+  printIframe.style.bottom = '0';
+  printIframe.style.width = '0';
+  printIframe.style.height = '0';
+  printIframe.style.border = 'none';
+  document.body.appendChild(printIframe);
+
+  const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
+  if (doc) {
+    doc.open();
+    doc.write(html);
+    doc.close();
+    printIframe.contentWindow?.addEventListener('load', () => {
+      printIframe.contentWindow?.print();
+      setTimeout(() => { document.body.removeChild(printIframe); }, 1000);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -217,6 +247,7 @@ export default function DetailDemandePage() {
     signaturesBons,
     fetchSignaturesSituation,
     signerDocuments,
+    debloquerSignature,
   } = useSignatures();
 
   const [demande, setDemande] = useState<DemandeRavitaillement | null>(null);
@@ -649,6 +680,22 @@ export default function DetailDemandePage() {
   // -------------------------------------------------------------------------
 
   const userCircuitRole = user ? getCircuitRole(user.role, user.circuit_role) : null;
+  const qualiteDeblocage = getQualiteDeblocage(user?.role, user?.circuit_role);
+
+  // Déblocage d'un signataire absent. En cas d'échec, recharge l'état (un autre
+  // acteur a pu signer entre-temps) puis renvoie l'erreur à la fenêtre.
+  async function handleDebloquer(role: string, motif: string) {
+    if (!demande) return;
+    try {
+      await debloquerSignature(demande.id, role, motif);
+    } catch (e: unknown) {
+      await fetchSignaturesSituation(demande.id).catch(() => undefined);
+      throw new Error(
+        (isAxiosError<{ error?: string }>(e) && e.response?.data?.error) ||
+        (e instanceof Error ? e.message : "Erreur lors du déblocage.")
+      );
+    }
+  }
 
   async function handleSignerDocuments() {
     if (!demande) return;
@@ -725,8 +772,9 @@ export default function DetailDemandePage() {
       return;
     }
 
-    await fetchSignaturesSituation(demande.id);
-    const urlsSituation = signaturesSituation
+    // Signatures fraîches (l'état React ne serait à jour qu'au prochain rendu).
+    const { situation: sigsSituation } = await fetchSignaturesSituation(demande.id);
+    const urlsSituation = sigsSituation
       .map(s => s.signature_url)
       .filter((u): u is string => !!u)
     await preloadImages(urlsSituation)
@@ -758,7 +806,7 @@ export default function DetailDemandePage() {
     const headerInfoHtml = `<p><strong>Direction Technique</strong></p>
          <p>${escapeHtml(dept)}</p>`;
 
-    const sigs = signaturesSituation;
+    const sigs = sigsSituation;
     const isDC = dept === "DC";
     const signaturesHtml = isDC
       ? `<div class="sig-block"><p class="sig-title">Directeur Commercial</p>${sigImgHtml(sigs,"directeur_commercial")}<div class="sig-line"></div></div>
@@ -844,25 +892,7 @@ export default function DetailDemandePage() {
       </html>
     `;
 
-    const printIframe = document.createElement('iframe');
-    printIframe.style.position = 'fixed';
-    printIframe.style.right = '0';
-    printIframe.style.bottom = '0';
-    printIframe.style.width = '0';
-    printIframe.style.height = '0';
-    printIframe.style.border = 'none';
-    document.body.appendChild(printIframe);
-
-    const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
-    if (doc) {
-      doc.open();
-      doc.write(html);
-      doc.close();
-      printIframe.contentWindow?.addEventListener('load', () => {
-        printIframe.contentWindow?.print();
-        setTimeout(() => { document.body.removeChild(printIframe); }, 1000);
-      });
-    }
+    printHtml(html);
   }
 
   // -------------------------------------------------------------------------
@@ -877,9 +907,10 @@ export default function DetailDemandePage() {
       return;
     }
 
-    // Recharge les signatures fraîches avant impression
-    await fetchSignaturesSituation(demande.id);
-    const urlsBons = signaturesBons
+    // Recharge les signatures fraîches avant impression (et utilise CELLES-CI,
+    // l'état React ne serait à jour qu'au prochain rendu).
+    const { bons: sigsBons } = await fetchSignaturesSituation(demande.id);
+    const urlsBons = sigsBons
       .map(s => s.signature_url)
       .filter((u): u is string => !!u)
     await preloadImages(urlsBons)
@@ -951,17 +982,17 @@ export default function DetailDemandePage() {
             <div class="bon-signatures">
               <div class="bon-sig">
                 <p class="bon-sig-title">${dept === "DC" ? "Directeur Commercial" : "Signature Chef Département"}</p>
-                ${dept === "DC" ? sigImgHtml(signaturesBons, "directeur_commercial") : sigImgHtml(signaturesBons, "chef_departement")}
+                ${dept === "DC" ? sigImgHtml(sigsBons, "directeur_commercial") : sigImgHtml(sigsBons, "chef_departement")}
                 <div class="bon-sig-line"></div>
               </div>
               <div class="bon-sig">
                 <p class="bon-sig-title">VISA Chef Cellule CSÉ</p>
-                ${sigImgHtml(signaturesBons, "chef_cellule")}
+                ${sigImgHtml(sigsBons, "chef_cellule")}
                 <div class="bon-sig-line"></div>
               </div>
               <div class="bon-sig">
                 <p class="bon-sig-title">VISA Directeur Général</p>
-                ${sigImgHtml(signaturesBons, "directeur_general")}
+                ${sigImgHtml(sigsBons, "directeur_general")}
                 <div class="bon-sig-line"></div>
               </div>
             </div>
@@ -1026,25 +1057,7 @@ export default function DetailDemandePage() {
       </html>
     `;
 
-    const printIframe = document.createElement('iframe');
-    printIframe.style.position = 'fixed';
-    printIframe.style.right = '0';
-    printIframe.style.bottom = '0';
-    printIframe.style.width = '0';
-    printIframe.style.height = '0';
-    printIframe.style.border = 'none';
-    document.body.appendChild(printIframe);
-
-    const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
-    if (doc) {
-      doc.open();
-      doc.write(html);
-      doc.close();
-      printIframe.contentWindow?.addEventListener('load', () => {
-        printIframe.contentWindow?.print();
-        setTimeout(() => { document.body.removeChild(printIframe); }, 1000);
-      });
-    }
+    printHtml(html);
   }
 
   // -------------------------------------------------------------------------
@@ -1259,8 +1272,13 @@ export default function DetailDemandePage() {
         </p>
       )}
 
-      {/* Rapport de consommation — Cellule uniquement, aide à juger avant soumission */}
-      {isCellule && <RapportConsommationSection demandeId={demande.id} />}
+      {/* Rapport de consommation — Cellule (aide à juger avant soumission) et DG, lecture seule */}
+      {(isCellule || isDG) && (
+        <RapportConsommationSection
+          demande={demande}
+          centreLibelle={demande.centre ? libelleCentre(demande.centre) : null}
+        />
+      )}
 
       {/* Chef de département, avant approbation : liste des véhicules avec retrait partiel */}
       {isChefDept && demande.statut === "en_attente" && (
@@ -1493,6 +1511,15 @@ export default function DetailDemandePage() {
             signError={signError}
             onSigner={handleSignerDocuments}
           />
+          {qualiteDeblocage && (
+            <DeblocageAction
+              demande={demande}
+              signatures={[...signaturesSituation, ...signaturesBons]}
+              qualite={qualiteDeblocage}
+              isLoadingSignatures={isLoadingSignatures}
+              onDebloquer={handleDebloquer}
+            />
+          )}
           <SituationApercu
             demande={demande}
             vehiculesMap={vehiculesMap}
@@ -1524,7 +1551,7 @@ export default function DetailDemandePage() {
 }
 
 // ---------------------------------------------------------------------------
-// RapportConsommationSection — aide à la décision pour la Cellule
+// RapportConsommationSection — aide à la décision pour la Cellule et le DG
 // ---------------------------------------------------------------------------
 //
 // Affiche, par véhicule, la consommation calculée à partir du ravitaillement
@@ -1536,6 +1563,8 @@ type StatutCalcul = "ok" | "pas_historique" | "km_manquant" | "km_incoherent";
 interface HistoriqueVehicule {
   vehicule_id: number;
   matricule: string | null;
+  /** Statut de la ligne de demande (en_attente, ravitaille, valide, refuse). */
+  statut?: string;
   date_precedent: string | null;
   km_precedent: number | null;
   km_actuel: number | null;
@@ -1558,7 +1587,162 @@ function isSurconsommation(row: HistoriqueVehicule): boolean {
   );
 }
 
-function RapportConsommationSection({ demandeId }: { demandeId: string }) {
+// Compteur disponible = kilométrage saisi. Seulement pour une ligne ravitaillée
+// ou validée : avant, l'absence de kilométrage ne veut rien dire.
+type EtatCompteur = "disponible" | "non_disponible" | null;
+
+function etatCompteur(row: HistoriqueVehicule): EtatCompteur {
+  if (row.statut !== "ravitaille" && row.statut !== "valide") return null;
+  return row.km_actuel != null ? "disponible" : "non_disponible";
+}
+
+function CompteurBadge({ etat }: { etat: EtatCompteur }) {
+  if (etat === null) return <span className="text-gray-400">—</span>;
+  return etat === "disponible" ? (
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200 whitespace-nowrap">
+      Disponible
+    </span>
+  ) : (
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200 whitespace-nowrap">
+      Non disponible
+    </span>
+  );
+}
+
+function libelleCompteurHtml(etat: EtatCompteur): string {
+  if (etat === null) return "—";
+  return etat === "disponible" ? "Disponible" : "Non disponible";
+}
+
+/** Texte de la colonne « Consommation » pour l'impression (mêmes règles que RapportRow). */
+function consommationHtml(row: HistoriqueVehicule): string {
+  switch (row.statut_calcul) {
+    case "pas_historique":
+      return "<em>Premier ravitaillement enregistré</em>";
+    case "km_manquant":
+      return "<em>Compteur non disponible</em>";
+    case "km_incoherent":
+      return "<strong>Kilométrage incohérent</strong>";
+    default:
+      if (row.consommation == null) return "—";
+      return isSurconsommation(row)
+        ? `<strong>${formatNumber(row.consommation)} L/100km — Surconsommation</strong>`
+        : `${formatNumber(row.consommation)} L/100km`;
+  }
+}
+
+function printRapportConsommation(
+  demande: DemandeRavitaillement,
+  centreLibelle: string | null,
+  rows: HistoriqueVehicule[]
+) {
+  const logoUrl = `${window.location.origin}/LOGO.webp`;
+  const today = new Date().toLocaleDateString("fr-FR");
+  const dateDemande = new Date(demande.created_at).toLocaleDateString("fr-FR");
+  const nbSurconsommation = rows.filter(isSurconsommation).length;
+  const sansCalcul = (r: HistoriqueVehicule) =>
+    r.statut_calcul === "pas_historique" || r.statut_calcul === "km_manquant";
+
+  const rowsHtml = rows
+    .map((r) => {
+      const incoherent = r.statut_calcul === "km_incoherent";
+      const classe = incoherent ? "incoherent" : isSurconsommation(r) ? "surconso" : "";
+      return `
+        <tr class="${classe}">
+          <td>${escapeHtml(r.matricule ?? "—")}</td>
+          <td style="text-align:center;">${libelleCompteurHtml(etatCompteur(r))}</td>
+          <td>${!sansCalcul(r) && r.date_precedent ? new Date(r.date_precedent).toLocaleDateString("fr-FR") : "—"}</td>
+          <td class="num">${!sansCalcul(r) ? fmtKm(r.km_precedent) : "—"}</td>
+          <td class="num">${!sansCalcul(r) ? fmtKm(r.km_actuel) : "—"}</td>
+          <td class="num">${!sansCalcul(r) && !incoherent ? fmtKm(r.distance) : "—"}</td>
+          <td class="num">${r.litres != null ? `${formatNumber(r.litres)} L` : "—"}</td>
+          <td class="num">${consommationHtml(r)}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const alerteHtml =
+    nbSurconsommation > 0
+      ? `<p class="alerte">⚠ ${nbSurconsommation > 1
+          ? `${nbSurconsommation} véhicules dépassent le seuil de ${SEUIL_CONSOMMATION} L/100km`
+          : `1 véhicule dépasse le seuil de ${SEUIL_CONSOMMATION} L/100km`}</p>`
+      : "";
+
+  const html = `
+    <!doctype html>
+    <html lang="fr">
+      <head>
+        <meta charset="utf-8" />
+        <title>Rapport de consommation</title>
+        <style>
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body { font-family: Arial, sans-serif; color: #1f2937; font-size: 11px; }
+          .doc-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
+          .doc-header img { width: 80px; height: 80px; object-fit: contain; flex-shrink: 0; border: 2px solid #166534; border-radius: 4px; padding: 4px; background: white; }
+          .doc-header-info p { margin: 2px 0; font-size: 13px; }
+          .doc-date { font-size: 13px; text-align: right; white-space: nowrap; }
+          .doc-title { text-align: center; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 10px 0 6px; }
+          .doc-subtitle { text-align: center; font-size: 11px; color: #4b5563; margin-bottom: 10px; }
+          .alerte { border: 1px solid #b91c1c; color: #b91c1c; font-weight: 700; padding: 6px 8px; margin-bottom: 8px; }
+          table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+          thead th { background: #1f2937; color: white; font-weight: 700; text-align: center; font-size: 11px; border: 1px solid #374151; padding: 5px 4px; }
+          tbody td { border: 1px solid #374151; padding: 5px 4px; text-align: left; vertical-align: top; font-size: 11px; }
+          td.num { text-align: right; }
+          tr.surconso td { background: #fef2f2; }
+          tr.incoherent td { background: #fffbeb; }
+          @media print {
+            @page { size: A4 landscape; margin: 0mm; }
+            body { margin: 10mm; padding: 0; width: calc(297mm - 20mm); }
+            thead { display: table-header-group; }
+            tr { page-break-inside: avoid; }
+            tr.surconso td, tr.incoherent td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="doc-header">
+          <img src="${logoUrl}" alt="Logo RIMATEL" />
+          <div class="doc-header-info">
+            <p><strong>Direction Technique</strong></p>
+            <p>Département : ${escapeHtml(demande.departement)}</p>
+            ${centreLibelle ? `<p>Centre : ${escapeHtml(centreLibelle)}</p>` : ""}
+            <p>Demande du ${dateDemande}</p>
+          </div>
+          <div class="doc-date">Édité le : ${today}</div>
+        </div>
+        <div class="doc-title">Rapport de consommation</div>
+        <p class="doc-subtitle">Consommation comparée au ravitaillement précédent de chaque véhicule — aucun jugement automatique. Seuil indicatif : ${SEUIL_CONSOMMATION} L/100km.</p>
+        ${alerteHtml}
+        <table>
+          <thead>
+            <tr>
+              <th style="width:13%;">Matricule</th>
+              <th style="width:11%;">Compteur</th>
+              <th style="width:12%;">Dernier ravitaillement</th>
+              <th style="width:11%;">Km précédent</th>
+              <th style="width:11%;">Km actuel</th>
+              <th style="width:10%;">Distance</th>
+              <th style="width:9%;">Litres</th>
+              <th style="width:23%;">Consommation</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;">Aucun véhicule à analyser.</td></tr>'}</tbody>
+        </table>
+      </body>
+    </html>
+  `;
+
+  printHtml(html);
+}
+
+function RapportConsommationSection({
+  demande,
+  centreLibelle,
+}: {
+  demande: DemandeRavitaillement;
+  centreLibelle: string | null;
+}) {
+  const demandeId = demande.id;
   const [rows, setRows] = useState<HistoriqueVehicule[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1587,11 +1771,25 @@ function RapportConsommationSection({ demandeId }: { demandeId: string }) {
   return (
     <div className="bg-white rounded-2xl shadow border border-gray-200 overflow-hidden">
       <div className="px-6 py-4 border-b border-gray-100">
-        <h2 className="text-base font-semibold text-gray-900">Rapport de consommation</h2>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Consommation comparée au ravitaillement précédent de chaque véhicule. À
-          apprécier par la Cellule — aucun jugement automatique.
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">Rapport de consommation</h2>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Consommation comparée au ravitaillement précédent de chaque véhicule —
+              aucun jugement automatique.
+            </p>
+          </div>
+          <button
+            onClick={() => printRapportConsommation(demande, centreLibelle, rows)}
+            disabled={loading || !!error || rows.length === 0}
+            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 transition-colors text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 flex-shrink-0"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+            </svg>
+            Imprimer / PDF
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -1620,6 +1818,7 @@ function RapportConsommationSection({ demandeId }: { demandeId: string }) {
               <thead>
                 <tr className="bg-green-50 text-green-800 text-xs uppercase tracking-wider">
                   <th className="px-4 py-3 text-left font-semibold">Matricule</th>
+                  <th className="px-4 py-3 text-left font-semibold">Compteur</th>
                   <th className="px-4 py-3 text-left font-semibold">Dernier ravitaillement</th>
                   <th className="px-4 py-3 text-right font-semibold">Km précédent</th>
                   <th className="px-4 py-3 text-right font-semibold">Km actuel</th>
@@ -1669,6 +1868,7 @@ function RapportRow({ row }: { row: HistoriqueVehicule }) {
     return (
       <tr>
         <td className="px-4 py-3 font-medium text-gray-900">{row.matricule ?? "—"}</td>
+        <td className="px-4 py-3"><CompteurBadge etat={etatCompteur(row)} /></td>
         {statusCell()}
         <td className="px-4 py-3 text-right text-gray-700">
           {row.litres != null ? `${formatNumber(row.litres)} L` : "—"}
@@ -1680,6 +1880,7 @@ function RapportRow({ row }: { row: HistoriqueVehicule }) {
   return (
     <tr className={incoherent ? "bg-amber-50" : surconso ? "bg-red-50" : undefined}>
       <td className="px-4 py-3 font-medium text-gray-900">{row.matricule ?? "—"}</td>
+      <td className="px-4 py-3"><CompteurBadge etat={etatCompteur(row)} /></td>
       <td className="px-4 py-3 text-gray-700">
         {row.date_precedent
           ? new Date(row.date_precedent).toLocaleDateString("fr-FR")
@@ -1855,6 +2056,164 @@ function SignatureAction({
         <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
           {signError}
         </p>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// DeblocageAction — DG et Cellule : poser la signature d'un signataire absent
+// ---------------------------------------------------------------------------
+//
+// Ne propose que les cases attendues maintenant (même règle que le serveur,
+// qui revérifie tout). La signature posée est la signature enregistrée de
+// l'absent : rien ne distingue la case sur les documents.
+
+interface DeblocageActionProps {
+  demande: DemandeRavitaillement;
+  signatures: SignatureSituation[];       // les deux circuits
+  qualite: QualiteDeblocage;
+  isLoadingSignatures: boolean;
+  onDebloquer: (role: string, motif: string) => Promise<void>;
+}
+
+const LIBELLES_CIRCUITS: Record<string, string> = { situation: "situation", bons: "bons" };
+
+function DeblocageAction({
+  demande,
+  signatures,
+  qualite,
+  isLoadingSignatures,
+  onDebloquer,
+}: DeblocageActionProps) {
+  const [roleCible, setRoleCible] = useState<string | null>(null);
+  const [motif, setMotif] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  if (isLoadingSignatures || demande.situation_soumise !== true || demande.statut === "annulee") return null;
+
+  const deblocables = getRolesDeblocables(signatures, demande.departement, qualite);
+  if (deblocables.length === 0 && !success) return null;
+
+  function ouvrir(role: string) {
+    setRoleCible(role);
+    setMotif("");
+    setError(null);
+    setSuccess(null);
+  }
+
+  function fermer() {
+    if (submitting) return;
+    setRoleCible(null);
+    setError(null);
+  }
+
+  async function confirmer() {
+    if (!roleCible) return;
+    if (!motif.trim()) {
+      setError("Le motif est obligatoire.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onDebloquer(roleCible, motif.trim());
+      setSuccess(`La case « ${libelleRoleCircuit(roleCible)} » a été débloquée.`);
+      setRoleCible(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Erreur lors du déblocage.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-2xl shadow border border-amber-200 p-5 space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-gray-900">Déblocage de signature</h2>
+        <p className="text-xs text-gray-500 mt-0.5">
+          {qualite === "DG"
+            ? "En cas d'absence d'un signataire avant vous, vous pouvez poser sa signature enregistrée pour faire avancer le circuit."
+            : "En cas d'absence d'un signataire (y compris le Directeur Général), vous pouvez poser sa signature enregistrée pour faire avancer le circuit."}
+        </p>
+      </div>
+
+      {deblocables.length > 0 && (
+        <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+          {deblocables.map(({ role, manquants }) => (
+            <button
+              key={role}
+              onClick={() => ouvrir(role)}
+              className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-white border border-amber-300 text-amber-800 rounded-xl hover:bg-amber-50 transition-colors text-sm font-medium"
+            >
+              Débloquer la case « {libelleRoleCircuit(role)} »
+              <span className="text-xs text-amber-600"> ({manquants.map((c) => LIBELLES_CIRCUITS[c] ?? c).join(" + ")})</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {success && (
+        <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5">
+          {success}
+        </p>
+      )}
+
+      {roleCible && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={fermer}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-semibold text-gray-900">
+              Débloquer la case « {libelleRoleCircuit(roleCible)} »
+            </h3>
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+              Action définitive : la signature de {libelleRoleCircuit(roleCible)} sera posée en son absence.
+            </p>
+            <div>
+              <label htmlFor="motif-deblocage" className="block text-sm font-medium text-gray-700 mb-1">
+                Motif <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                id="motif-deblocage"
+                value={motif}
+                onChange={(e) => setMotif(e.target.value)}
+                maxLength={500}
+                rows={3}
+                autoFocus
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-sm"
+                placeholder="Ex. : absent pour mission jusqu'au …"
+              />
+            </div>
+            {error && (
+              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>
+            )}
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                onClick={fermer}
+                disabled={submitting}
+                className="min-h-[44px] px-4 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                onClick={confirmer}
+                disabled={submitting || !motif.trim()}
+                className="min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl hover:from-amber-600 hover:to-amber-700 shadow text-sm font-medium disabled:opacity-50"
+              >
+                {submitting ? "Déblocage en cours…" : "Confirmer le déblocage"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

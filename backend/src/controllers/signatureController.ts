@@ -60,6 +60,40 @@ export const postSignerDocuments = async (req: Request, res: Response): Promise<
   }
 }
 
+export const postDebloquerSignature = async (req: Request, res: Response): Promise<void> => {
+  const { demande_id, role, motif } = req.body as { demande_id?: unknown; role?: unknown; motif?: unknown }
+
+  if (typeof demande_id !== 'string' || !demande_id || typeof role !== 'string' || !role) {
+    res.status(400).json({ error: 'Champs requis : demande_id, role' }); return
+  }
+  if (typeof motif !== 'string' || !motif.trim()) {
+    res.status(400).json({ error: 'Le motif du déblocage est obligatoire.' }); return
+  }
+
+  try {
+    const { signatures, departement, aNotifier } =
+      await signatureService.debloquerSignature(demande_id, role, motif, req.user!)
+
+    // Le suivant est prévenu comme après une signature normale ; jamais l'auteur du déblocage.
+    notifyNextSigners(demande_id, departement, aNotifier, req.user!.sub).catch((err) => {
+      console.error('[POST /signatures/debloquer] notifications', err)
+    })
+
+    res.status(201).json({
+      signatures: signatures.map((signature) => serializeSignatureLike(req, signature)),
+    })
+  } catch (err: any) {
+    if (err.status) {
+      res.status(err.status).json({ error: err.message }); return
+    }
+    if (err.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'Cette case a déjà été signée.' }); return
+    }
+    console.error('[POST /signatures/debloquer]', err)
+    res.status(500).json({ error: 'Erreur serveur' })
+  }
+}
+
 export const uploadSignatureHandler = async (req: Request, res: Response): Promise<void> => {
   if (!req.file) { res.status(400).json({ error: 'Fichier de signature requis' }); return }
 
@@ -90,7 +124,8 @@ export const uploadSignatureHandler = async (req: Request, res: Response): Promi
 async function notifyNextSigners(
   demandeId: string,
   departement: string,
-  aNotifier: RoleANotifier[]
+  aNotifier: RoleANotifier[],
+  excludeUserId?: string
 ): Promise<void> {
   await Promise.all(
     aNotifier.map(({ role, manquants }) => {
@@ -100,8 +135,8 @@ async function notifyNextSigners(
       const msg = `Votre signature est requise pour ${documents} — département ${departement}`
 
       return role === 'chef_cellule'
-        ? notifyByRoles(['Admin', 'MENAGER'], msg, 'signature', demandeId, departement)
-        : notifyByCircuitRole(role, msg, 'signature', demandeId, departement)
+        ? notifyByRoles(['Admin', 'MENAGER'], msg, 'signature', demandeId, departement, excludeUserId)
+        : notifyByCircuitRole(role, msg, 'signature', demandeId, departement, excludeUserId)
     })
   )
 }

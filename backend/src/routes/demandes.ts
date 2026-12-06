@@ -19,7 +19,8 @@ router.get('/bons/:dvId',                getBon)
 const noDmg = denyRole('dmg')
 
 router.get('/',                          requireAuth, noDmg, getDemandes)
-router.get('/:id/historique-vehicules',  requireAuth, requireRole('Admin', 'MENAGER'), getHistoriqueVehicules)
+// Rapport de consommation : Cellule (Admin, MENAGER) et DG (signataire directeur_general, vérifié dans le service).
+router.get('/:id/historique-vehicules',  requireAuth, requireRole('Admin', 'MENAGER', 'signataire'), getHistoriqueVehicules)
 router.get('/:id',                       requireAuth, noDmg, getDemande)
 router.post('/',                         requireAuth, noDmg, postDemande)
 router.patch('/:id',                     requireAuth, noDmg, patchDemande)

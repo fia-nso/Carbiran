@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useActivityLogs } from "@/hooks/useActivityLogs";
 import type { ActivityLog } from "@/types";
 
-type ModuleFilter = "ALL" | "auth" | "users" | "vehicules" | "ravitaillements" | "demandes";
+type ModuleFilter = "ALL" | "auth" | "users" | "vehicules" | "ravitaillements" | "demandes" | "signatures";
 
 function formatDateTime(value: string) {
   const date = new Date(value);
@@ -42,6 +42,8 @@ function getModuleLabel(module: string) {
       return "Ravitaillements";
     case "demandes":
       return "Demandes";
+    case "signatures":
+      return "Signatures";
     default:
       return module;
   }
@@ -69,6 +71,8 @@ function getActionLabel(action: string) {
       return "Retrait de vehicule";
     case "ADD_VEHICULE":
       return "Ajout de véhicule";
+    case "DEBLOCAGE":
+      return "Déblocage de signature";
     default:
       return action;
   }
@@ -83,6 +87,7 @@ function getActionTone(action: string) {
     case "UPDATE_ROLE":
     case "UPDATE_STATUT":
     case "UPDATE_PASSWORD":
+    case "DEBLOCAGE":
       return "bg-amber-100 text-amber-800 border border-amber-200";
     case "LOGIN":
     case "LOGOUT":
@@ -96,6 +101,15 @@ function getActionTone(action: string) {
 }
 
 function getTargetLabel(log: ActivityLog) {
+  if (log.action === "DEBLOCAGE") {
+    const metadata = asObject(log.metadata);
+    const role = typeof metadata?.role_debloque === "string" ? metadata.role_debloque : null;
+    const departement = typeof metadata?.departement === "string" ? metadata.departement : null;
+    if (role) {
+      return `Case ${role}${departement ? ` — demande ${departement}` : ""}`;
+    }
+  }
+
   if (log.action === "REMOVE_VEHICULE" || log.action === "ADD_VEHICULE") {
     const metadata = asObject(log.metadata);
     const vehicule = asObject(log.action === "ADD_VEHICULE" ? metadata?.vehicule_ajoute : metadata?.vehicule_retire);
@@ -302,6 +316,7 @@ export default function ActivityLogsPage() {
               <option value="vehicules">Vehicules</option>
               <option value="ravitaillements">Ravitaillements</option>
               <option value="demandes">Demandes</option>
+              <option value="signatures">Signatures</option>
             </select>
           </div>
 

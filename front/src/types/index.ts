@@ -108,6 +108,11 @@ export interface Vehicule {
   chauffeurResponsable?: string | null;
   zone: string;
   centre?: string | null;
+  /**
+   * Compteur d'après le dernier ravitaillement du véhicule : true = kilométrage
+   * saisi, false = non saisi, null = aucun ravitaillement. Lecture seule (calculé par le serveur).
+   */
+  compteurDisponible?: boolean | null;
 }
 
 export interface RavitaillementVehicule {

@@ -93,7 +93,7 @@ export const apiReplaceDemandeVehicules = (demandeId: string, vehicule_ids: numb
 export const apiPatchDemandeVehicule = (demandeId: string, dvId: string, data: Record<string, unknown>) =>
   api.patch(`/demandes/${demandeId}/vehicules/${dvId}`, data).then(r => r.data)
 
-// Rapport de consommation par véhicule (Cellule uniquement) — lecture seule
+// Rapport de consommation par véhicule (Cellule et DG) — lecture seule
 export const apiGetHistoriqueVehicules = (id: string) =>
   api.get(`/demandes/${id}/historique-vehicules`).then(r => r.data)
 
@@ -103,6 +103,10 @@ export const apiGetSignatures = (demandeId: string) =>
 
 export const apiSignerDocuments = (demandeId: string) =>
   api.post('/signatures/signer', { demande_id: demandeId }).then(r => r.data)
+
+// Déblocage d'un signataire absent (DG ou Cellule) : pose sa signature enregistrée.
+export const apiDebloquerSignature = (demandeId: string, role: string, motif: string) =>
+  api.post('/signatures/debloquer', { demande_id: demandeId, role, motif }).then(r => r.data)
 
 export const apiGetSignatureUtilisateur = () =>
   api.get('/signatures/utilisateur/me').then(r => r.data)

@@ -72,3 +72,26 @@ export function getRolesPouvantSigner(signatures: SignatureLite[], departement: 
   const roles = CIRCUIT_NAMES.flatMap((circuit) => getCircuitSteps(circuit, departement))
   return new Set(roles.filter((role) => peutSigner(getEtatSignature(signatures, departement, role))))
 }
+
+// ---------------------------------------------------------------------------
+// Déblocage d'un signataire absent
+// ---------------------------------------------------------------------------
+
+export type QualiteDeblocage = 'DG' | 'CELLULE'
+
+/** Rôles que chaque qualité peut débloquer. La directrice financière ne l'est jamais. */
+const ROLES_DEBLOCABLES: Record<QualiteDeblocage, readonly string[]> = {
+  DG:      ['chef_departement', 'directeur_commercial', 'directeur_technique', 'chef_cellule'],
+  CELLULE: ['chef_departement', 'directeur_commercial', 'directeur_technique', 'directeur_general'],
+}
+
+/** Qualité de déblocage de l'utilisateur : DG, Cellule, ou null (non autorisé). */
+export function getQualiteDeblocage(userRole: string, circuitRole: string | null): QualiteDeblocage | null {
+  if (userRole === 'Admin' || userRole === 'MENAGER') return 'CELLULE'
+  if (userRole === 'signataire' && circuitRole === 'directeur_general') return 'DG'
+  return null
+}
+
+export function peutDebloquerRole(qualite: QualiteDeblocage, role: string): boolean {
+  return role !== 'directrice_financiere' && ROLES_DEBLOCABLES[qualite].includes(role)
+}

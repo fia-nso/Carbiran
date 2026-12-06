@@ -60,12 +60,18 @@ export async function notifyByRoles(
   message: string,
   type: string,
   demandeId?: string | null,
-  departement?: string
+  departement?: string,
+  /** Utilisateur à ne pas notifier (ex. l'auteur d'un déblocage). */
+  excludeUserId?: string
 ): Promise<void> {
   if (roles.length === 0) return
   const { In } = await import('typeorm')
   const users = await userRepo().find({ where: { role: In(roles) }, select: { id: true } })
-  await Promise.all(users.map((u) => createNotification(u.id, message, type, demandeId, departement)))
+  await Promise.all(
+    users
+      .filter((u) => u.id !== excludeUserId)
+      .map((u) => createNotification(u.id, message, type, demandeId, departement))
+  )
 }
 
 export async function notifyByRoleAndDept(
@@ -84,10 +90,16 @@ export async function notifyByCircuitRole(
   message: string,
   type: string,
   demandeId?: string | null,
-  departement?: string
+  departement?: string,
+  /** Utilisateur à ne pas notifier (ex. l'auteur d'un déblocage). */
+  excludeUserId?: string
 ): Promise<void> {
   const users = await userRepo().find({ where: { circuit_role: circuitRole }, select: { id: true } })
-  await Promise.all(users.map((u) => createNotification(u.id, message, type, demandeId, departement)))
+  await Promise.all(
+    users
+      .filter((u) => u.id !== excludeUserId)
+      .map((u) => createNotification(u.id, message, type, demandeId, departement))
+  )
 }
 
 /**

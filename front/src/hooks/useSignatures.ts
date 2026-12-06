@@ -4,6 +4,7 @@ import {
   apiUploadSignature,
   apiGetSignatures,
   apiSignerDocuments,
+  apiDebloquerSignature,
 } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
@@ -127,6 +128,56 @@ export function getEtatSignature(
 }
 
 // ---------------------------------------------------------------------------
+// Déblocage d'un signataire absent — même règle que backend/src/lib/signatureCircuit.ts
+// ---------------------------------------------------------------------------
+
+export type QualiteDeblocage = "DG" | "CELLULE";
+
+const ROLES_DEBLOCABLES: Record<QualiteDeblocage, readonly string[]> = {
+  DG:      ["chef_departement", "directeur_commercial", "directeur_technique", "chef_cellule"],
+  CELLULE: ["chef_departement", "directeur_commercial", "directeur_technique", "directeur_general"],
+};
+
+const LIBELLES_ROLES: Record<string, string> = {
+  chef_departement:      "Chef Département",
+  directeur_commercial:  "Directeur Commercial",
+  directeur_technique:   "Directeur Technique",
+  chef_cellule:          "Chef Cellule CSÉ",
+  directeur_general:     "Directeur Général",
+  directrice_financiere: "Directrice Financière",
+};
+
+export function libelleRoleCircuit(role: string): string {
+  return LIBELLES_ROLES[role] ?? role;
+}
+
+export function getQualiteDeblocage(userRole?: string | null, circuitRole?: string | null): QualiteDeblocage | null {
+  if (userRole === "Admin" || userRole === "MENAGER") return "CELLULE";
+  if (userRole === "signataire" && circuitRole === "directeur_general") return "DG";
+  return null;
+}
+
+/** Cases que l'utilisateur peut débloquer maintenant (prochain signataire attendu uniquement). */
+export function getRolesDeblocables(
+  signatures: { role: string; circuit?: string | null }[],
+  departement: string,
+  qualite: QualiteDeblocage | null
+): { role: string; manquants: CircuitName[] }[] {
+  if (!qualite) return [];
+  const isDC = departement === "DC";
+  const roles = [
+    ...(isDC ? CIRCUIT_SITUATION_DC : CIRCUIT_SITUATION),
+    ...(isDC ? CIRCUIT_BONS_DC : CIRCUIT_BONS),
+  ].map((step) => step.role);
+
+  return [...new Set(roles)]
+    .filter((role) => role !== "directrice_financiere" && ROLES_DEBLOCABLES[qualite].includes(role))
+    .map((role) => ({ role, etat: getEtatSignature(signatures, departement, role) }))
+    .filter(({ etat }) => etat.peutSigner)
+    .map(({ role, etat }) => ({ role, manquants: etat.manquants }));
+}
+
+// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
@@ -179,6 +230,18 @@ export function useSignatures() {
     [fetchSignaturesSituation]
   );
 
+  // -------------------------------------------------------------------------
+  // debloquerSignature
+  // -------------------------------------------------------------------------
+
+  const debloquerSignature = useCallback(
+    async (demandeId: string, role: string, motif: string): Promise<void> => {
+      await apiDebloquerSignature(demandeId, role, motif);
+      await fetchSignaturesSituation(demandeId);
+    },
+    [fetchSignaturesSituation]
+  );
+
   return {
     signaturesSituation,
     signaturesBons,
@@ -186,5 +249,6 @@ export function useSignatures() {
     uploadSignatureUtilisateur,
     fetchSignaturesSituation,
     signerDocuments,
+    debloquerSignature,
   };
 }

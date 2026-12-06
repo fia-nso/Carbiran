@@ -6,8 +6,36 @@ function repo() {
 }
 
 export class VehiculeService {
+  /**
+   * Liste des véhicules + état du compteur d'après leur dernier ravitaillement
+   * (ligne de demande ravitaillée ou validée la plus récente) :
+   * compteur_disponible = true si un kilométrage y a été saisi, false sinon,
+   * null si le véhicule n'a encore aucun ravitaillement.
+   * Source : demande_vehicules (kilométrage nullable) et non le journal
+   * ravitaillements_vehicules, où un compteur vide est enregistré à 0.
+   */
   async findAll() {
-    return repo().find({ order: { zone: 'ASC', vehicule: 'ASC' } })
+    const [vehicules, derniers] = await Promise.all([
+      repo().find({ order: { zone: 'ASC', vehicule: 'ASC' } }),
+      AppDataSource.query(
+        `SELECT t.vehicule_id, t.kilometrage
+           FROM (
+             SELECT dv.vehicule_id, dv.kilometrage,
+                    ROW_NUMBER() OVER (PARTITION BY dv.vehicule_id ORDER BY dv.created_at DESC, dv.id DESC) AS rn
+               FROM demande_vehicules dv
+              WHERE dv.statut IN ('ravitaille', 'valide')
+           ) t
+          WHERE t.rn = 1`
+      ) as Promise<{ vehicule_id: number; kilometrage: string | null }[]>,
+    ])
+
+    const compteurParVehicule = new Map<number, boolean>(
+      derniers.map((d) => [Number(d.vehicule_id), d.kilometrage !== null])
+    )
+    return vehicules.map((v) => ({
+      ...v,
+      compteur_disponible: compteurParVehicule.has(v.id) ? compteurParVehicule.get(v.id)! : null,
+    }))
   }
 
   async findById(id: number | string) {

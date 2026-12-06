@@ -4,12 +4,17 @@ import { Signature } from '../entities/Signature'
 import { SignatureUtilisateur } from '../entities/SignatureUtilisateur'
 import { Demande } from '../entities/Demande'
 import { DemandeVehicule } from '../entities/DemandeVehicule'
+import { User } from '../entities/User'
+import { ActivityLog } from '../entities/ActivityLog'
+import type { EntityManager } from 'typeorm'
 import {
   CircuitName,
   getEtatSignature,
   getOrdre,
+  getQualiteDeblocage,
   getRolesPouvantSigner,
   isRoleInCircuits,
+  peutDebloquerRole,
   peutSigner,
   resolveCircuitRole,
 } from '../lib/signatureCircuit'
@@ -18,6 +23,22 @@ import type { JwtPayload } from '../types/index'
 export interface RoleANotifier {
   role: string
   manquants: CircuitName[]
+}
+
+/** Compte dont la signature est posée lors du déblocage de la case Chef Cellule CSÉ. */
+const EMAIL_CHEF_CELLULE = 'admin@rimatel.mr'
+
+const LIBELLES_ROLES: Record<string, string> = {
+  chef_departement:      'Chef Département',
+  directeur_commercial:  'Directeur Commercial',
+  directeur_technique:   'Directeur Technique',
+  chef_cellule:          'Chef Cellule CSÉ',
+  directeur_general:     'Directeur Général',
+  directrice_financiere: 'Directrice Financière',
+}
+
+function libelleRole(role: string): string {
+  return LIBELLES_ROLES[role] ?? role
 }
 
 function httpError(status: number, message: string) {
@@ -127,6 +148,153 @@ export class SignatureService {
 
       return { signatures, departement, aNotifier }
     })
+  }
+
+  /**
+   * Débloque la case d'un signataire absent : pose, en une transaction, SA
+   * signature enregistrée (signature normale, à son nom) sur chacun de ses
+   * circuits manquants, et journalise l'action (qui, quand, quelle case,
+   * quels circuits, motif). N'est permis que pour le prochain signataire attendu.
+   */
+  async debloquerSignature(demandeId: string, roleCible: string, motifBrut: string, user: JwtPayload) {
+    const qualite = getQualiteDeblocage(user.role, user.circuit_role)
+    if (!qualite) throw httpError(403, "Vous n'êtes pas autorisé à débloquer une signature.")
+
+    const motif = motifBrut.trim()
+    if (!motif) throw httpError(400, 'Le motif du déblocage est obligatoire.')
+    if (motif.length > 500) throw httpError(400, 'Le motif ne doit pas dépasser 500 caractères.')
+
+    if (!peutDebloquerRole(qualite, roleCible)) {
+      throw httpError(403, `Vous ne pouvez pas débloquer la case « ${libelleRole(roleCible)} ».`)
+    }
+
+    return AppDataSource.manager.transaction(async (em) => {
+      const demande = await em.findOne(Demande, {
+        where: { id: demandeId },
+        lock: { mode: 'pessimistic_write' },
+      })
+      if (!demande) throw httpError(404, 'Demande introuvable')
+      if (demande.statut === 'annulee') throw httpError(409, 'Cette demande est annulée.')
+      if (!demande.situation_soumise) throw httpError(409, "La situation n'a pas encore été soumise.")
+
+      const { departement } = demande
+      if (!isRoleInCircuits(departement, roleCible)) {
+        throw httpError(409, `La case « ${libelleRole(roleCible)} » ne fait pas partie du circuit de ce département.`)
+      }
+
+      const vehiculesValides = await em.count(DemandeVehicule, {
+        where: { demande_id: demandeId, statut: 'valide' },
+      })
+      if (vehiculesValides === 0) throw httpError(409, 'Aucun véhicule validé sur cette demande.')
+
+      const existantes = await em.find(Signature, { where: { demande_id: demandeId } })
+      const etat = getEtatSignature(existantes, departement, roleCible)
+      if (etat.manquants.length === 0) {
+        throw httpError(409, `La case « ${libelleRole(roleCible)} » est déjà signée.`)
+      }
+      if (!peutSigner(etat)) {
+        throw httpError(
+          409,
+          `La case « ${libelleRole(roleCible)} » n'est pas encore attendue. En attente de : ${etat.attenteDe.map(libelleRole).join(', ')}.`
+        )
+      }
+
+      const absent = await this.trouverSignataireAbsent(em, roleCible, departement)
+
+      const signatures = await em.save(
+        etat.manquants.map((circuit) =>
+          em.create(Signature, {
+            demande_id: demandeId,
+            role: roleCible,
+            user_id: absent.id,
+            signature_url: absent.signatureUrl,
+            ordre: getOrdre(circuit, departement, roleCible),
+            circuit,
+          })
+        )
+      )
+
+      await em.save(
+        em.create(ActivityLog, {
+          user_id: user.sub,
+          user_email: user.email,
+          module: 'signatures',
+          action: 'DEBLOCAGE',
+          target_table: 'signatures_situation',
+          target_id: demandeId,
+          description:
+            `Déblocage de la case « ${libelleRole(roleCible)} » (${etat.manquants.join(' + ')}) ` +
+            `par ${qualite === 'DG' ? 'le DG' : 'la Cellule CSÉ'} — signature de ${absent.email} posée en son absence. ` +
+            `Motif : ${motif}`,
+          before_data: null,
+          after_data: null,
+          metadata: {
+            demande_id: demandeId,
+            departement,
+            qualite,
+            debloque_par: { id: user.sub, email: user.email },
+            role_debloque: roleCible,
+            signataire_absent: { id: absent.id, email: absent.email },
+            circuits: etat.manquants,
+            motif,
+          },
+        })
+      )
+
+      const avant = getRolesPouvantSigner(existantes, departement)
+      const toutes = [...existantes, ...signatures]
+      const aNotifier: RoleANotifier[] = [...getRolesPouvantSigner(toutes, departement)]
+        .filter((r) => !avant.has(r))
+        .map((r) => ({ role: r, manquants: getEtatSignature(toutes, departement, r).manquants }))
+
+      return { signatures, departement, aNotifier }
+    })
+  }
+
+  /**
+   * Utilisateur dont la signature est posée pour un rôle débloqué, et sa
+   * signature enregistrée. 400 s'il n'a pas de signature, 409 si introuvable
+   * ou ambigu (plusieurs comptes avec une signature pour le même rôle).
+   */
+  private async trouverSignataireAbsent(em: EntityManager, role: string, departement: string) {
+    const select = { id: true, email: true } as const
+    let candidats: Pick<User, 'id' | 'email'>[]
+    if (role === 'chef_cellule') {
+      candidats = await em.find(User, { where: { email: EMAIL_CHEF_CELLULE }, select })
+    } else if (role === 'chef_departement') {
+      candidats = await em.find(User, { where: { role: 'chef_departement', departement }, select })
+    } else {
+      candidats = await em.find(User, { where: { circuit_role: role }, select })
+    }
+
+    const libelle = role === 'chef_departement' ? `${libelleRole(role)} ${departement}` : libelleRole(role)
+    if (candidats.length === 0) {
+      throw httpError(409, `Aucun utilisateur ${libelle} n'est enregistré : déblocage impossible.`)
+    }
+
+    const sus = await em.find(SignatureUtilisateur, {
+      where: { user_id: In(candidats.map((c) => c.id)) },
+      select: { user_id: true, signature_url: true },
+    })
+    const urlParUser = new Map(sus.filter((su) => !!su.signature_url).map((su) => [su.user_id, su.signature_url]))
+    const avecSignature = candidats.filter((c) => urlParUser.has(c.id))
+
+    if (avecSignature.length === 0) {
+      throw httpError(
+        400,
+        `Le ${libelle} (${candidats.map((c) => c.email).join(', ')}) n'a pas de signature enregistrée : déblocage impossible. ` +
+          `Il doit d'abord enregistrer sa signature.`
+      )
+    }
+    if (avecSignature.length > 1) {
+      throw httpError(
+        409,
+        `Plusieurs comptes ${libelle} ont une signature (${avecSignature.map((c) => c.email).join(', ')}) : déblocage impossible sans ambiguïté.`
+      )
+    }
+
+    const absent = avecSignature[0]!
+    return { id: absent.id, email: absent.email, signatureUrl: urlParUser.get(absent.id)! }
   }
 
   async upsertSignatureUtilisateur(userId: string, role: string, url: string) {

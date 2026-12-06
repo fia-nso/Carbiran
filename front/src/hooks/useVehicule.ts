@@ -16,6 +16,7 @@ interface VehiculeRow {
   chauffeur_responsable?: string | null;
   zone: string;
   centre?: string | null;
+  compteur_disponible?: boolean | null;
 }
 
 interface VehiculePayload {
@@ -36,6 +37,7 @@ function mapVehiculeRow(row: VehiculeRow): Vehicule {
     chauffeurResponsable: row.chauffeur_responsable,
     zone: row.zone,
     centre: row.centre,
+    compteurDisponible: row.compteur_disponible,
   };
 }
 
