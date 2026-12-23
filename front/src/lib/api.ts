@@ -105,8 +105,13 @@ export const apiSignerDocuments = (demandeId: string) =>
   api.post('/signatures/signer', { demande_id: demandeId }).then(r => r.data)
 
 // Déblocage d'un signataire absent (DG ou Cellule) : pose sa signature enregistrée.
-export const apiDebloquerSignature = (demandeId: string, role: string, motif: string) =>
-  api.post('/signatures/debloquer', { demande_id: demandeId, role, motif }).then(r => r.data)
+// motif_type 'DEFAUT' : texte par défaut construit par le serveur ; 'AUTRE' : motif libre obligatoire.
+export const apiDebloquerSignature = (demandeId: string, role: string, motifType: 'DEFAUT' | 'AUTRE', motif?: string) =>
+  api.post('/signatures/debloquer', { demande_id: demandeId, role, motif_type: motifType, motif }).then(r => r.data)
+
+// Déblocages d'une demande (lignes affichées en tête de la situation et des bons).
+export const apiGetDeblocages = (demandeId: string) =>
+  api.get(`/signatures/${demandeId}/deblocages`).then(r => r.data)
 
 export const apiGetSignatureUtilisateur = () =>
   api.get('/signatures/utilisateur/me').then(r => r.data)

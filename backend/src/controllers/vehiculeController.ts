@@ -1,13 +1,16 @@
 import { Request, Response } from 'express'
 import { VehiculeService } from '../services/vehiculeService'
 import { CentreService } from '../services/centreService'
+import { dansPerimetre, perimetreDonnees } from '../lib/perimetre'
 
 const vehiculeService = new VehiculeService()
 const centreService = new CentreService()
 
-export const getVehicules = async (_req: Request, res: Response): Promise<void> => {
+export const getVehicules = async (req: Request, res: Response): Promise<void> => {
   try {
-    res.json(await vehiculeService.findAll())
+    const perimetre = await perimetreDonnees(req.user!)
+    const vehicules = await vehiculeService.findAll()
+    res.json(vehicules.filter((v) => dansPerimetre(perimetre, v.zone, v.centre)))
   } catch (err) {
     console.error('[GET /vehicules]', err)
     res.status(500).json({ error: 'Erreur serveur' })
@@ -18,7 +21,9 @@ export const getVehicule = async (req: Request, res: Response): Promise<void> =>
   const id = req.params['id'] as string
   try {
     const v = await vehiculeService.findById(id)
-    if (!v) { res.status(404).json({ error: 'Véhicule introuvable' }); return }
+    if (!v || !dansPerimetre(await perimetreDonnees(req.user!), v.zone, v.centre)) {
+      res.status(404).json({ error: 'Véhicule introuvable' }); return
+    }
     res.json(v)
   } catch (err) {
     console.error('[GET /vehicules/:id]', err)

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import { AuthService } from '../services/authService'
+import { normaliserEcrans } from '../lib/ecrans'
 
 const authService = new AuthService()
 
@@ -64,9 +65,18 @@ export const createUserHandler = async (req: Request, res: Response): Promise<vo
   if (!email || !password || !role) {
     res.status(400).json({ error: 'Email, mot de passe et rôle requis' }); return
   }
+  const ecrans = req.body.ecrans === undefined ? null : normaliserEcrans(req.body.ecrans)
+  if (req.body.ecrans !== undefined && !ecrans) {
+    res.status(400).json({ error: 'Liste d\'écrans invalide' }); return
+  }
   try {
-    const user = await authService.create({ email, password, role, nom, prenom, departement, circuit_role, centre, notification_email })
-    res.status(201).json(user)
+    const user = await authService.create(
+      { email, password, role, nom, prenom, departement, circuit_role, centre, notification_email },
+      ecrans,
+      req.user!
+    )
+    const { password_hash: _ph, ...publicUser } = user
+    res.status(201).json(publicUser)
   } catch (err: any) {
     if (err.code === 'ER_DUP_ENTRY') {
       res.status(409).json({ error: 'Cet email est déjà utilisé' }); return
@@ -96,11 +106,16 @@ export const updateUserHandler = async (req: Request, res: Response): Promise<vo
       fields['password_hash'] = await bcrypt.hash(password, 10)
     }
 
-    if (Object.keys(fields).length === 0) {
+    const ecrans = req.body.ecrans === undefined ? null : normaliserEcrans(req.body.ecrans)
+    if (req.body.ecrans !== undefined && !ecrans) {
+      res.status(400).json({ error: 'Liste d\'écrans invalide' }); return
+    }
+
+    if (Object.keys(fields).length === 0 && !ecrans) {
       res.status(400).json({ error: 'Aucune modification fournie' }); return
     }
 
-    const user = await authService.update(id, fields as any)
+    const user = await authService.update(id, fields as any, ecrans, req.user!)
     if (!user) { res.status(404).json({ error: 'Utilisateur introuvable' }); return }
     res.json(user)
   } catch (err: any) {

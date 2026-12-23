@@ -1,11 +1,19 @@
 import { Request, Response } from 'express'
 import { RavitaillementService } from '../services/ravitaillementService'
+import { dansPerimetre, perimetreDonnees } from '../lib/perimetre'
+import type { Perimetre } from '../lib/perimetre'
 
 const ravitaillementService = new RavitaillementService()
 
-export const getRavitaillements = async (_req: Request, res: Response): Promise<void> => {
+/** Département = zone du véhicule ; centre = centre du ravitaillement, à défaut celui du véhicule. */
+const dansPerimetreRav = (p: Perimetre, r: { centre: string | null; vehicule?: { zone: string; centre: string | null } | null }) =>
+  dansPerimetre(p, r.vehicule?.zone, r.centre ?? r.vehicule?.centre)
+
+export const getRavitaillements = async (req: Request, res: Response): Promise<void> => {
   try {
-    res.json(await ravitaillementService.findAll())
+    const perimetre = await perimetreDonnees(req.user!)
+    const rows = await ravitaillementService.findAll()
+    res.json(perimetre === null ? rows : rows.filter((r) => dansPerimetreRav(perimetre, r)))
   } catch (err) {
     console.error('[GET /ravitaillements]', err)
     res.status(500).json({ error: 'Erreur serveur' })
@@ -16,7 +24,9 @@ export const getRavitaillement = async (req: Request, res: Response): Promise<vo
   const id = req.params['id'] as string
   try {
     const r = await ravitaillementService.findById(id)
-    if (!r) { res.status(404).json({ error: 'Ravitaillement introuvable' }); return }
+    if (!r || !dansPerimetreRav(await perimetreDonnees(req.user!), r)) {
+      res.status(404).json({ error: 'Ravitaillement introuvable' }); return
+    }
     res.json(r)
   } catch (err) {
     console.error('[GET /ravitaillements/:id]', err)

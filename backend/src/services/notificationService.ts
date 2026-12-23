@@ -27,10 +27,13 @@ export async function createNotification(
   message: string,
   type: string,
   demandeId?: string | null,
-  departement?: string
+  departement?: string,
+  /** sansMail : notification dans l'application uniquement (ex. déblocage). */
+  options: { sansMail?: boolean } = {}
 ): Promise<void> {
   const notif = notifRepo().create({ user_id: userId, message, type, demande_id: demandeId ?? null })
   await notifRepo().save(notif)
+  if (options.sansMail) return
 
   const user = await userRepo().findOne({
     where: { id: userId },

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { apiGetUsers, apiCreateUser, apiUpdateUser, apiDeleteUser } from "@/lib/api";
 import { writeActivityLogSafe } from "@/lib/activityLogs";
 import type { AppRole } from "@/types";
+import { ecransParDefaut } from "@/lib/ecrans";
+import type { Ecran } from "@/lib/ecrans";
 
 export interface ManagedUser {
   id: string;
@@ -10,7 +12,9 @@ export interface ManagedUser {
   prenom: string | null;
   role: AppRole;
   departement: string | null;
+  circuit_role: string | null;
   centre: string | null;
+  ecrans: Ecran[];
   createdAt: string;
 }
 
@@ -21,6 +25,7 @@ interface CreateManagedUserPayload {
   prenom?: string;
   role: Exclude<AppRole, "Admin">;
   centre?: string | null;
+  ecrans: Ecran[];
 }
 
 interface UpdateManagedUserPayload {
@@ -29,6 +34,7 @@ interface UpdateManagedUserPayload {
   prenom?: string;
   role: Exclude<AppRole, "Admin">;
   centre?: string | null;
+  ecrans: Ecran[];
 }
 
 export function useUsers() {
@@ -52,7 +58,9 @@ export function useUsers() {
           prenom: item.prenom,
           role: item.role,
           departement: item.departement ?? null,
+          circuit_role: item.circuit_role ?? null,
           centre: item.centre ?? null,
+          ecrans: item.ecrans ?? [],
           createdAt: item.created_at,
         }))
       );
@@ -75,6 +83,7 @@ export function useUsers() {
         prenom: payload.prenom?.trim() || null,
         role: payload.role,
         centre: payload.centre || null,
+        ecrans: payload.ecrans,
       });
 
       await loadUsers();
@@ -95,7 +104,8 @@ export function useUsers() {
 
   async function updateUserRole(id: string, role: Exclude<AppRole, "Admin">) {
     const previousUser = users.find((item) => item.id === id) || null;
-    await apiUpdateUser(id, { role });
+    // Changement rapide de rôle : écrans par défaut du nouveau rôle (journalisés côté serveur).
+    await apiUpdateUser(id, { role, ecrans: ecransParDefaut(role, previousUser?.circuit_role ?? null) });
 
     await writeActivityLogSafe({
       module: "users",
@@ -117,6 +127,7 @@ export function useUsers() {
       prenom: payload.prenom?.trim() || null,
       role:  payload.role,
       centre: payload.centre || null,
+      ecrans: payload.ecrans,
     });
 
     await writeActivityLogSafe({

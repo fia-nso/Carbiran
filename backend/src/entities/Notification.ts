@@ -10,7 +10,8 @@ export class Notification {
   @Column({ name: 'user_id', type: 'varchar', length: 36 })
   user_id!: string
 
-  @Column({ type: 'varchar' })
+  /** TEXT : un message de déblocage (motif compris) dépasse 255 caractères. */
+  @Column({ type: 'text' })
   message!: string
 
   @Column({ name: 'type', type: 'varchar' })

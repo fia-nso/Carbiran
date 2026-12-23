@@ -53,9 +53,9 @@ export const getDemande = async (req: Request, res: Response): Promise<void> => 
 
 export const getHistoriqueVehicules = async (req: Request, res: Response): Promise<void> => {
   const id = req.params['id'] as string
-  const { role, circuit_role } = req.user!
+  const { role, sub, departement, circuit_role } = req.user!
   try {
-    const data = await demandeService.getHistoriqueVehicules(id, role, circuit_role)
+    const data = await demandeService.getHistoriqueVehicules(id, { role, userId: sub, departement, circuitRole: circuit_role })
     if (data === null) { res.status(404).json({ error: 'Demande introuvable' }); return }
     res.json(data)
   } catch (err: any) {

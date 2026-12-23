@@ -7,6 +7,9 @@ import { useCentres } from "@/hooks/useCentres";
 import { apiErrorMessage, apiUpdateUser } from "@/lib/api";
 import { roleExigeCentre } from "@/lib/roles";
 import type { AppRole, Centre } from "@/types";
+import { ecransParDefaut } from "@/lib/ecrans";
+import type { Ecran } from "@/lib/ecrans";
+import PermissionsEcrans from "./PermissionsEcrans";
 
 type ManagedRole = Exclude<AppRole, "Admin">;
 
@@ -25,6 +28,8 @@ const ROLE_LABELS: Partial<Record<AppRole, string>> = {
   responsable_station: "Superviseur/Station",
   responsable_station_viewer: "Chef Département Achat",
   chef_departement: "Chef Département",
+  auditeur: "Auditeur (Audit et contrôle interne)",
+  signataire: "Signataire",
 };
 
 const SELECT_CLASS =
@@ -75,6 +80,7 @@ interface UserFormState {
   prenom: string;
   role: ManagedRole;
   centre: string;
+  ecrans: Ecran[];
 }
 
 interface EditUserFormState {
@@ -83,8 +89,10 @@ interface EditUserFormState {
   nom: string;
   prenom: string;
   role: ManagedRole;
+  circuitRole: string | null;
   centre: string;
   centreInitial: string | null;
+  ecrans: Ecran[];
 }
 
 const initialFormState: UserFormState = {
@@ -94,6 +102,7 @@ const initialFormState: UserFormState = {
   prenom: "",
   role: "viewer",
   centre: "",
+  ecrans: ecransParDefaut("viewer", null),
 };
 
 function formatDateTime(value: string) {
@@ -169,7 +178,9 @@ export default function UsersPage() {
     nom: string | null;
     prenom: string | null;
     role: AppRole;
+    circuit_role: string | null;
     centre: string | null;
+    ecrans: Ecran[];
   }) {
     if (item.role === "Admin") {
       return;
@@ -181,8 +192,10 @@ export default function UsersPage() {
       nom: item.nom || "",
       prenom: item.prenom || "",
       role: item.role,
+      circuitRole: item.circuit_role,
       centre: item.centre || "",
       centreInitial: item.centre,
+      ecrans: item.ecrans,
     });
     setIsEditModalOpen(true);
   }
@@ -213,6 +226,7 @@ export default function UsersPage() {
         prenom: form.prenom,
         role: form.role,
         centre: form.centre || null,
+        ecrans: form.ecrans,
       });
 
       setForm(initialFormState);
@@ -260,6 +274,7 @@ export default function UsersPage() {
         prenom: editForm.prenom,
         role: editForm.role,
         centre: editForm.centre || null,
+        ecrans: editForm.ecrans,
       });
       setIsEditModalOpen(false);
       setEditForm(null);
@@ -660,7 +675,11 @@ export default function UsersPage() {
               <select
                 id="user-role"
                 value={form.role}
-                onChange={(event) => updateForm("role", event.target.value as ManagedRole)}
+                onChange={(event) => {
+                  const role = event.target.value as ManagedRole;
+                  // Nouveau rôle : cases pré-cochées selon ce rôle, modifiables avant d'enregistrer.
+                  setForm((prev) => ({ ...prev, role, ecrans: ecransParDefaut(role, null) }));
+                }}
                 className={SELECT_CLASS}
               >
                 {CREATABLE_ROLES.map((r) => (
@@ -675,6 +694,12 @@ export default function UsersPage() {
               onChange={(v) => updateForm("centre", v)}
               role={form.role}
               centres={centres}
+            />
+
+            <PermissionsEcrans
+              role={form.role}
+              value={form.ecrans}
+              onChange={(ecrans) => updateForm("ecrans", ecrans)}
             />
 
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900">
@@ -759,11 +784,13 @@ export default function UsersPage() {
                 <select
                   id="edit-user-role"
                   value={editForm.role}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const role = event.target.value as ManagedRole;
+                    // Changement de rôle : cases remises aux écrans par défaut du nouveau rôle (modifiables).
                     setEditForm((prev) =>
-                      prev ? { ...prev, role: event.target.value as ManagedRole } : prev
-                    )
-                  }
+                      prev ? { ...prev, role, ecrans: ecransParDefaut(role, prev.circuitRole) } : prev
+                    );
+                  }}
                   className={SELECT_CLASS}
                 >
                   {CREATABLE_ROLES.map((r) => (
@@ -782,6 +809,12 @@ export default function UsersPage() {
                 role={editForm.role}
                 centres={centres}
                 centreActuel={editForm.centreInitial}
+              />
+
+              <PermissionsEcrans
+                role={editForm.role}
+                value={editForm.ecrans}
+                onChange={(ecrans) => setEditForm((prev) => (prev ? { ...prev, ecrans } : prev))}
               />
 
               <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">

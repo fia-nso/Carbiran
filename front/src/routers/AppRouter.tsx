@@ -22,7 +22,8 @@ import ModifierDemandePage from "@/pages/Demandes/modifierDemandePage";
 import UploadSignaturePage from "@/pages/Signature/uploadSignaturePage";
 import BonVerificationPage from "@/pages/Public/bonVerificationPage";
 import type { User } from "@/types";
-import { homePathFor, isCellule, isDG, isDMG, isDT } from "@/lib/roles";
+import { homePathFor, isAuditeur, isCellule, isDMG } from "@/lib/roles";
+import { hasEcran } from "@/lib/ecrans";
 
 // Redirige vers /dashboard pour Admin/MENAGER, vers /demandes pour tous les autres.
 function DefaultRedirect() {
@@ -63,12 +64,10 @@ function RequireAccess({ allow }: { allow: (user: User) => boolean }) {
   return <Outlet />;
 }
 
-// Cellule + DG (accès historiques) + DMG (lecture seule).
-const canSeeDashboardAndVehicules = (u: User) => isCellule(u) || isDG(u) || isDMG(u);
-// Idem + DT (lecture seule) pour les ravitaillements.
-const canSeeRavitaillements = (u: User) => canSeeDashboardAndVehicules(u) || isDT(u);
-// Tout le monde sauf DMG (pas de demandes, pas de signature).
-const notDMG = (u: User) => !isDMG(u);
+// Écrans de la page Permissions (le backend refuse aussi leurs routes : 403).
+const ecran = (e: Parameters<typeof hasEcran>[1]) => (u: User) => hasEcran(u, e);
+// « Ma signature » : action liée au rôle (tout le monde sauf DMG et auditeur, comme avant pour le DMG).
+const peutOuvrirSignature = (u: User) => !isDMG(u) && !isAuditeur(u);
 
 const AppRouter: React.FC = () => {
   return (
@@ -87,14 +86,14 @@ const AppRouter: React.FC = () => {
               {/* Redirection intelligente selon le rôle */}
               <Route index element={<DefaultRedirect />} />
 
-              {/* Admin, MENAGER, DG et DMG (lecture seule pour DG/DMG) */}
-              <Route element={<RequireAccess allow={canSeeDashboardAndVehicules} />}>
+              {/* Écrans attribués par la page Permissions */}
+              <Route element={<RequireAccess allow={ecran("dashboard")} />}>
                 <Route path="/dashboard" element={<DashboardPage />} />
+              </Route>
+              <Route element={<RequireAccess allow={ecran("vehicules")} />}>
                 <Route path="/vehicules" element={<VehiculePage />} />
               </Route>
-
-              {/* Idem + DT (lecture seule) */}
-              <Route element={<RequireAccess allow={canSeeRavitaillements} />}>
+              <Route element={<RequireAccess allow={ecran("ravitaillements")} />}>
                 <Route path="/ravitaillements" element={<RavitaillementVehiculePage />} />
               </Route>
 
@@ -108,9 +107,11 @@ const AppRouter: React.FC = () => {
               {/* Tous les rôles authentifiés */}
               <Route path="/chpass" element={<ChangePasswordPage />} />
 
-              {/* Tous les rôles sauf DMG */}
-              <Route element={<RequireAccess allow={notDMG} />}>
+              <Route element={<RequireAccess allow={peutOuvrirSignature} />}>
                 <Route path="/signature/upload" element={<UploadSignaturePage />} />
+              </Route>
+
+              <Route element={<RequireAccess allow={ecran("demandes")} />}>
                 <Route path="/demandes" element={<DemandesPage />} />
                 <Route path="/demandes/:id" element={<DetailDemandePage />} />
               </Route>

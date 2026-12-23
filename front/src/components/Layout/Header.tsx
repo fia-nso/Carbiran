@@ -3,7 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuthContext } from "@/context/AuthProvider";
 import NotificationBell from "@/components/NotificationBell";
 import { useWebNotifications } from "@/hooks/useWebNotifications";
-import { isDMG as isDMGUser, isDT as isDTUser } from "@/lib/roles";
+import { isAuditeur as isAuditeurUser, isDMG as isDMGUser, peutEnregistrerSignature } from "@/lib/roles";
+import { hasEcran } from "@/lib/ecrans";
 
 const NAV_LINK =
   "bg-white/15 px-4 py-2 rounded-lg hover:bg-white/25 transition-all duration-200 hover:shadow-lg border border-white/10 hover:border-white/20 font-medium text-white/90 hover:text-white text-sm";
@@ -34,6 +35,7 @@ function getRoleLabel(
   if (role === "chef_departement")
     return departement ? `Chef Département ${departement}` : "Chef Département";
   if (role === "dmg")                          return "DMG";
+  if (role === "auditeur")                     return "Chef Département Audit et contrôle interne";
   return role;
 }
 
@@ -47,11 +49,44 @@ export default function Header() {
 
   const { requestPermission } = useWebNotifications();
   useEffect(() => { if (isAdminOrManager) void requestPermission(); }, []);
-  const isSignataire     = user?.role === "signataire";
-  const isDG             = isSignataire && user?.circuit_role === "directeur_general";
-  const isDT             = isDTUser(user);
+  const isDG             = user?.role === "signataire" && user?.circuit_role === "directeur_general";
   const isDMG            = isDMGUser(user);
+  // Ni le DMG ni l'auditeur ne reçoivent de notifications.
+  const showBell         = !isDMG && !isAuditeurUser(user);
   const canCreateDemande = user?.role === "chef_de_cours" || user?.role === "chef_departement";
+
+  // Menu : écrans cochés dans la page Permissions ; Users / Logs / Centres réservés à Admin ;
+  // Nouvelle demande et Ma signature restent liés au rôle.
+  const navLinks = (className: string, onClick?: () => void) => (
+    <>
+      {hasEcran(user, "dashboard") && (
+        <Link to="/dashboard" className={className} onClick={onClick}>{isDG ? "Tableau de bord" : "Dashboard"}</Link>
+      )}
+      {hasEcran(user, "ravitaillements") && (
+        <Link to="/ravitaillements" className={className} onClick={onClick}>Ravitaillements</Link>
+      )}
+      {hasEcran(user, "vehicules") && (
+        <Link to="/vehicules" className={className} onClick={onClick}>Véhicules</Link>
+      )}
+      {isAdmin && (
+        <>
+          <Link to="/users"   className={className} onClick={onClick}>Users</Link>
+          <Link to="/logs"    className={className} onClick={onClick}>Logs</Link>
+          <Link to="/centres" className={className} onClick={onClick}>Centres</Link>
+        </>
+      )}
+      {hasEcran(user, "demandes") && (
+        <Link to="/demandes" className={className} onClick={onClick}>Demandes</Link>
+      )}
+      {canCreateDemande && hasEcran(user, "demandes") && (
+        <Link to="/demandes/nouvelle" className={className} onClick={onClick}>Nouvelle demande</Link>
+      )}
+      {peutEnregistrerSignature(user) && (
+        <Link to="/signature/upload" className={className} onClick={onClick}>Ma signature</Link>
+      )}
+      <Link to="/chpass" className={className} onClick={onClick}>Changer mot de passe</Link>
+    </>
+  );
   const roleLabel        = user ? getRoleLabel(user.role, user.departement, user.circuit_role, user.centre) : "";
 
   const handleLogout = async () => {
@@ -78,69 +113,18 @@ export default function Header() {
           {/* Desktop nav */}
           <div className="hidden lg:flex items-center space-x-3">
             <nav className="flex space-x-2">
-              {isAdminOrManager ? (
-                <>
-                  <Link to="/dashboard"       className={NAV_LINK}>Dashboard</Link>
-                  <Link to="/ravitaillements" className={NAV_LINK}>Ravitaillements</Link>
-                  <Link to="/vehicules"       className={NAV_LINK}>Vehicules</Link>
-                  {isAdmin && (
-                    <>
-                      <Link to="/users" className={NAV_LINK}>Users</Link>
-                      <Link to="/logs"  className={NAV_LINK}>Logs</Link>
-                      <Link to="/centres" className={NAV_LINK}>Centres</Link>
-                    </>
-                  )}
-                  <Link to="/demandes"         className={NAV_LINK}>Demandes</Link>
-                  <Link to="/signature/upload" className={NAV_LINK}>Ma signature</Link>
-                  <Link to="/chpass"           className={NAV_LINK}>Changer mot de passe</Link>
-                </>
-              ) : isDG ? (
-                <>
-                  <Link to="/dashboard"        className={NAV_LINK}>Tableau de bord</Link>
-                  <Link to="/demandes"         className={NAV_LINK}>Demandes</Link>
-                  <Link to="/ravitaillements"  className={NAV_LINK}>Ravitaillements</Link>
-                  <Link to="/vehicules"        className={NAV_LINK}>Véhicules</Link>
-                  <Link to="/signature/upload" className={NAV_LINK}>Ma signature</Link>
-                  <Link to="/chpass"           className={NAV_LINK}>Changer mot de passe</Link>
-                </>
-              ) : isDMG ? (
-                <>
-                  <Link to="/dashboard"        className={NAV_LINK}>Dashboard</Link>
-                  <Link to="/vehicules"        className={NAV_LINK}>Véhicules</Link>
-                  <Link to="/ravitaillements"  className={NAV_LINK}>Ravitaillements</Link>
-                  <Link to="/chpass"           className={NAV_LINK}>Changer mot de passe</Link>
-                </>
-              ) : isSignataire ? (
-                <>
-                  <Link to="/demandes"          className={NAV_LINK}>Demandes</Link>
-                  {isDT && (
-                    <Link to="/ravitaillements" className={NAV_LINK}>Ravitaillements</Link>
-                  )}
-                  <Link to="/signature/upload"  className={NAV_LINK}>Ma signature</Link>
-                  <Link to="/chpass"            className={NAV_LINK}>Changer mot de passe</Link>
-                </>
-              ) : (
-                <>
-                  <Link to="/demandes" className={NAV_LINK}>Demandes</Link>
-                  {canCreateDemande && (
-                    <Link to="/demandes/nouvelle" className={NAV_LINK}>Nouvelle demande</Link>
-                  )}
-                  {user?.role === "chef_departement" && (
-                    <Link to="/signature/upload" className={NAV_LINK}>Ma signature</Link>
-                  )}
-                  <Link to="/chpass" className={NAV_LINK}>Changer mot de passe</Link>
-                </>
-              )}
+              {navLinks(NAV_LINK)}
             </nav>
 
-            {!isDMG && <NotificationBell />}
+            {showBell && <NotificationBell />}
 
             <div className="h-8 w-px bg-white/20 mx-1" />
 
             {/* User info */}
             {user && (
-              <div className="text-right hidden xl:block min-w-0 max-w-[220px]">
-                <p className="text-xs font-semibold text-teal-100 leading-tight truncate">{roleLabel}</p>
+              <div className="text-right hidden xl:block max-w-[13rem]">
+                {/* Titre complet, passé à la ligne entre les mots si la place manque (jamais coupé par « … ») */}
+                <p className="text-xs font-semibold text-teal-100 leading-tight">{roleLabel}</p>
               </div>
             )}
 
@@ -157,7 +141,7 @@ export default function Header() {
 
           {/* Mobile : notification + hamburger */}
           <div className="flex lg:hidden items-center gap-2 flex-shrink-0">
-            {!isDMG && <NotificationBell />}
+            {showBell && <NotificationBell />}
             <button
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 transition-colors"
@@ -190,59 +174,7 @@ export default function Header() {
             </div>
           )}
 
-          {isAdminOrManager ? (
-            <>
-              <Link to="/dashboard"       className={MOBILE_NAV_LINK} onClick={closeMenu}>Dashboard</Link>
-              <Link to="/ravitaillements" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ravitaillements</Link>
-              <Link to="/vehicules"       className={MOBILE_NAV_LINK} onClick={closeMenu}>Vehicules</Link>
-              {isAdmin && (
-                <>
-                  <Link to="/users" className={MOBILE_NAV_LINK} onClick={closeMenu}>Users</Link>
-                  <Link to="/logs"  className={MOBILE_NAV_LINK} onClick={closeMenu}>Logs</Link>
-                  <Link to="/centres" className={MOBILE_NAV_LINK} onClick={closeMenu}>Centres</Link>
-                </>
-              )}
-              <Link to="/demandes"         className={MOBILE_NAV_LINK} onClick={closeMenu}>Demandes</Link>
-              <Link to="/signature/upload" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ma signature</Link>
-              <Link to="/chpass"           className={MOBILE_NAV_LINK} onClick={closeMenu}>Changer mot de passe</Link>
-            </>
-          ) : isDG ? (
-            <>
-              <Link to="/dashboard"        className={MOBILE_NAV_LINK} onClick={closeMenu}>Tableau de bord</Link>
-              <Link to="/demandes"         className={MOBILE_NAV_LINK} onClick={closeMenu}>Demandes</Link>
-              <Link to="/ravitaillements"  className={MOBILE_NAV_LINK} onClick={closeMenu}>Ravitaillements</Link>
-              <Link to="/vehicules"        className={MOBILE_NAV_LINK} onClick={closeMenu}>Véhicules</Link>
-              <Link to="/signature/upload" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ma signature</Link>
-              <Link to="/chpass"           className={MOBILE_NAV_LINK} onClick={closeMenu}>Changer mot de passe</Link>
-            </>
-          ) : isDMG ? (
-            <>
-              <Link to="/dashboard"        className={MOBILE_NAV_LINK} onClick={closeMenu}>Dashboard</Link>
-              <Link to="/vehicules"        className={MOBILE_NAV_LINK} onClick={closeMenu}>Véhicules</Link>
-              <Link to="/ravitaillements"  className={MOBILE_NAV_LINK} onClick={closeMenu}>Ravitaillements</Link>
-              <Link to="/chpass"           className={MOBILE_NAV_LINK} onClick={closeMenu}>Changer mot de passe</Link>
-            </>
-          ) : isSignataire ? (
-            <>
-              <Link to="/demandes"         className={MOBILE_NAV_LINK} onClick={closeMenu}>Demandes</Link>
-              {isDT && (
-                <Link to="/ravitaillements" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ravitaillements</Link>
-              )}
-              <Link to="/signature/upload" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ma signature</Link>
-              <Link to="/chpass"           className={MOBILE_NAV_LINK} onClick={closeMenu}>Changer mot de passe</Link>
-            </>
-          ) : (
-            <>
-              <Link to="/demandes" className={MOBILE_NAV_LINK} onClick={closeMenu}>Demandes</Link>
-              {canCreateDemande && (
-                <Link to="/demandes/nouvelle" className={MOBILE_NAV_LINK} onClick={closeMenu}>Nouvelle demande</Link>
-              )}
-              {user?.role === "chef_departement" && (
-                <Link to="/signature/upload" className={MOBILE_NAV_LINK} onClick={closeMenu}>Ma signature</Link>
-              )}
-              <Link to="/chpass" className={MOBILE_NAV_LINK} onClick={closeMenu}>Changer mot de passe</Link>
-            </>
-          )}
+          {navLinks(MOBILE_NAV_LINK, closeMenu)}
           <div className="pt-2 border-t border-white/10">
             <button
               onClick={handleLogout}

@@ -1,6 +1,7 @@
 import type { User } from "@/types";
+import { hasEcran } from "@/lib/ecrans";
 
-type RoleUser = Pick<User, "role" | "circuit_role"> | null | undefined;
+type RoleUser = Pick<User, "role" | "circuit_role"> & Partial<Pick<User, "ecrans">> | null | undefined;
 
 export const isCellule = (user: RoleUser) => user?.role === "Admin" || user?.role === "MENAGER";
 
@@ -13,9 +14,8 @@ export const isDT = (user: RoleUser) =>
 /** Direction des Moyens Généraux : lecture seule Dashboard / Véhicules / Ravitaillements. */
 export const isDMG = (user: RoleUser) => user?.role === "dmg";
 
-/** Utilisateurs qui consultent Véhicules / Ravitaillements sans pouvoir rien modifier. */
-export const isReadOnlyUser = (user: RoleUser) =>
-  user?.role === "viewer" || isDG(user) || isDT(user) || isDMG(user);
+/** Consultent Véhicules / Ravitaillements sans rien modifier : tous sauf la Cellule (seule à écrire, côté API aussi). */
+export const isReadOnlyUser = (user: RoleUser) => !!user && !isCellule(user);
 
 /** Chef de centre (rôle technique chef_de_cours). */
 export const isChefCentre = (user: RoleUser) => user?.role === "chef_de_cours";
@@ -28,5 +28,23 @@ export const ROLES_AVEC_CENTRE = ["chef_de_cours", "responsable_station"] as con
 export const roleExigeCentre = (role: string | null | undefined) =>
   !!role && (ROLES_AVEC_CENTRE as readonly string[]).includes(role);
 
-/** Page d'accueil selon le rôle (DMG n'a pas accès aux demandes). */
-export const homePathFor = (user: RoleUser) => (isDMG(user) ? "/dashboard" : "/demandes");
+/** Chef Département Audit et contrôle interne : consulte comme la DF, ne signe jamais. */
+export const isAuditeur = (user: RoleUser) => user?.role === "auditeur";
+
+/** Rôles qui ont un « Ma signature » (signent un circuit). */
+export const peutEnregistrerSignature = (user: RoleUser) =>
+  user?.role === "Admin" || user?.role === "MENAGER" || user?.role === "signataire" || user?.role === "chef_departement";
+
+/**
+ * Page d'accueil : Cellule → Dashboard ; sinon Demandes si l'écran est ouvert,
+ * puis le premier écran ouvert ; à défaut, Changer mot de passe (toujours accessible).
+ */
+export const homePathFor = (user: RoleUser) => {
+  if (!user) return "/login";
+  if (isCellule(user)) return "/dashboard";
+  if (hasEcran(user, "demandes")) return "/demandes";
+  if (hasEcran(user, "dashboard")) return "/dashboard";
+  if (hasEcran(user, "ravitaillements")) return "/ravitaillements";
+  if (hasEcran(user, "vehicules")) return "/vehicules";
+  return "/chpass";
+};

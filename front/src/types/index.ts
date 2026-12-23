@@ -7,7 +7,8 @@ export type AppRole =
   | "responsable_station"
   | "responsable_station_viewer"
   | "signataire"
-  | "dmg";
+  | "dmg"
+  | "auditeur";
 
 export interface User {
   id: string;
@@ -20,6 +21,8 @@ export interface User {
   circuit_role?: string | null;
   /** Centre de rattachement (obligatoire pour chef_de_cours et responsable_station). */
   centre?: string | null;
+  /** Écrans visibles (page Permissions). Admin / MENAGER : tous. */
+  ecrans?: string[];
 }
 
 export type ZoneCentre = "Zone A" | "Zone B";

@@ -73,6 +73,8 @@ function getActionLabel(action: string) {
       return "Ajout de véhicule";
     case "DEBLOCAGE":
       return "Déblocage de signature";
+    case "PERMISSIONS":
+      return "Permissions (écrans)";
     default:
       return action;
   }
@@ -88,6 +90,7 @@ function getActionTone(action: string) {
     case "UPDATE_STATUT":
     case "UPDATE_PASSWORD":
     case "DEBLOCAGE":
+    case "PERMISSIONS":
       return "bg-amber-100 text-amber-800 border border-amber-200";
     case "LOGIN":
     case "LOGOUT":
@@ -101,6 +104,11 @@ function getActionTone(action: string) {
 }
 
 function getTargetLabel(log: ActivityLog) {
+  if (log.action === "PERMISSIONS") {
+    const compte = asObject(asObject(log.metadata)?.compte);
+    if (typeof compte?.email === "string") return compte.email;
+  }
+
   if (log.action === "DEBLOCAGE") {
     const metadata = asObject(log.metadata);
     const role = typeof metadata?.role_debloque === "string" ? metadata.role_debloque : null;

@@ -5,6 +5,7 @@ import {
   apiGetSignatures,
   apiSignerDocuments,
   apiDebloquerSignature,
+  apiGetDeblocages,
 } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
@@ -181,9 +182,36 @@ export function getRolesDeblocables(
 // Hook
 // ---------------------------------------------------------------------------
 
+/** Déblocage tel que renvoyé par GET /signatures/:id/deblocages ; `texte` = ligne affichée en tête des documents. */
+export interface Deblocage {
+  id: string;
+  role_debloque: string;
+  qualite: QualiteDeblocage;
+  circuits: string[];
+  motif: string;
+  created_at: string;
+  texte: string;
+}
+
+/** Motif choisi dans la fenêtre de déblocage. */
+export type ChoixMotifDeblocage = { type: "DEFAUT" } | { type: "AUTRE"; texte: string };
+
+/** Motifs proposés par défaut (le serveur construit lui-même le texte enregistré, identique). */
+export const MOTIF_DEBLOCAGE_PAR_DEFAUT: Record<QualiteDeblocage, string> = {
+  DG: "Déblocage exceptionnel par le DG après 17h30 pour indisponibilité d'un acteur du circuit de validation.",
+  CELLULE:
+    "Déblocage exceptionnel par la Cellule CSÉ après 17h30 pour indisponibilité d'un acteur du circuit de validation.",
+};
+
+/** Lignes de déblocage à afficher sur un document (situation ou bons). */
+export function lignesDeblocage(deblocages: Deblocage[], circuit: "situation" | "bons"): string[] {
+  return deblocages.filter((d) => d.circuits.includes(circuit)).map((d) => d.texte);
+}
+
 export function useSignatures() {
   const [signaturesSituation, setSignaturesSituation] = useState<SignatureSituation[]>([]);
   const [signaturesBons,      setSignaturesBons]      = useState<SignatureSituation[]>([]);
+  const [deblocages,          setDeblocages]          = useState<Deblocage[]>([]);
 
   // -------------------------------------------------------------------------
   // fetchSignatureUtilisateur
@@ -234,12 +262,21 @@ export function useSignatures() {
   // debloquerSignature
   // -------------------------------------------------------------------------
 
+  const fetchDeblocages = useCallback(async (demandeId: string) => {
+    const data = ((await apiGetDeblocages(demandeId)) as Deblocage[]) ?? [];
+    setDeblocages(data);
+    return data;
+  }, []);
+
   const debloquerSignature = useCallback(
-    async (demandeId: string, role: string, motif: string): Promise<void> => {
-      await apiDebloquerSignature(demandeId, role, motif);
-      await fetchSignaturesSituation(demandeId);
+    async (demandeId: string, role: string, choix: ChoixMotifDeblocage): Promise<void> => {
+      await apiDebloquerSignature(demandeId, role, choix.type, choix.type === "AUTRE" ? choix.texte : undefined);
+      await Promise.all([
+        fetchSignaturesSituation(demandeId),
+        fetchDeblocages(demandeId).catch(() => undefined),
+      ]);
     },
-    [fetchSignaturesSituation]
+    [fetchSignaturesSituation, fetchDeblocages]
   );
 
   return {
@@ -249,6 +286,8 @@ export function useSignatures() {
     uploadSignatureUtilisateur,
     fetchSignaturesSituation,
     signerDocuments,
+    deblocages,
+    fetchDeblocages,
     debloquerSignature,
   };
 }

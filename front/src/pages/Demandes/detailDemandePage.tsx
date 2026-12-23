@@ -18,9 +18,12 @@ import {
   getRolesDeblocables,
   hasAlreadySigned,
   libelleRoleCircuit,
+  lignesDeblocage,
+  MOTIF_DEBLOCAGE_PAR_DEFAUT,
 } from "@/hooks/useSignatures";
-import type { SignatureSituation, CircuitStep, QualiteDeblocage } from "@/hooks/useSignatures";
+import type { SignatureSituation, CircuitStep, QualiteDeblocage, ChoixMotifDeblocage } from "@/hooks/useSignatures";
 import { uploadPhoto } from "@/lib/uploadPhoto";
+import { hasEcran } from "@/lib/ecrans";
 import { APP_URL } from "@/lib/env";
 import { toNumber, sumBy } from "@/lib/numbers";
 import type {
@@ -247,6 +250,8 @@ export default function DetailDemandePage() {
     signaturesBons,
     fetchSignaturesSituation,
     signerDocuments,
+    deblocages,
+    fetchDeblocages,
     debloquerSignature,
   } = useSignatures();
 
@@ -284,7 +289,12 @@ export default function DetailDemandePage() {
   const isSignataire           = user?.role === "signataire";
   const isDG                   = isSignataire && user?.circuit_role === "directeur_general";
   const isDirecteurCommercial  = isSignataire && user?.circuit_role === "directeur_commercial";
-  const isCircuitActor         = isChefDept || isSignataire || isCellule;
+  // Auditeur : voit exactement ce que voit la DF, sans aucune action (le serveur refuse aussi).
+  const isAuditeur             = user?.role === "auditeur";
+  const isCircuitActor         = isChefDept || isSignataire || isCellule || isAuditeur;
+  // Écrans de la page Permissions (le serveur refuse aussi leurs données : 403).
+  const voitSituations         = hasEcran(user, "situations");
+  const voitRapportConso       = hasEcran(user, "rapport_conso");
 
   const dgASigneSituation = signaturesSituation.some(
     (s) => s.role === "directeur_general" && s.circuit === "situation"
@@ -310,6 +320,8 @@ export default function DetailDemandePage() {
 
       await fetchSignaturesSituation(mapped.id);
       setIsLoadingSignatures(false);
+      // En-tête de la situation et des bons : seulement avec l'écran « Situations ».
+      if (voitSituations) await fetchDeblocages(mapped.id).catch(() => undefined);
 
       // Vehicules map — inclus dans la réponse API
       const vMap: Record<number, VehiculeInfo> = {};
@@ -320,7 +332,7 @@ export default function DetailDemandePage() {
             id: dv.vehicule.id,
             vehicule: dv.vehicule.vehicule,
             matricule: dv.vehicule.matricule,
-            chauffeur_responsable: dv.vehicule.chauffeurResponsable ?? null,
+            chauffeur_responsable: dv.vehicule.chauffeur_responsable ?? dv.vehicule.chauffeurResponsable ?? null,
             zone: dv.vehicule.zone,
           };
         }
@@ -343,7 +355,7 @@ export default function DetailDemandePage() {
       setLoading(false);
       setIsLoadingSignatures(false);
     }
-  }, [id, fetchSignaturesSituation]);
+  }, [id, fetchSignaturesSituation, fetchDeblocages, voitSituations]);
 
   useEffect(() => { void fetchDemande(); }, [fetchDemande]);
 
@@ -681,10 +693,10 @@ export default function DetailDemandePage() {
 
   // Déblocage d'un signataire absent. En cas d'échec, recharge l'état (un autre
   // acteur a pu signer entre-temps) puis renvoie l'erreur à la fenêtre.
-  async function handleDebloquer(role: string, motif: string) {
+  async function handleDebloquer(role: string, choix: ChoixMotifDeblocage) {
     if (!demande) return;
     try {
-      await debloquerSignature(demande.id, role, motif);
+      await debloquerSignature(demande.id, role, choix);
     } catch (e: unknown) {
       await fetchSignaturesSituation(demande.id).catch(() => undefined);
       throw new Error(
@@ -757,6 +769,21 @@ export default function DetailDemandePage() {
     return `<div style="flex:1;"></div>`;
   }
 
+  // Helper : lignes de déblocage (en gras, entre le logo et la date / le QR) dans le HTML des impressions
+  function deblocagesHtml(lignes: string[]): string {
+    if (lignes.length === 0) return "";
+    return `<div class="doc-deblocages">${lignes
+      .map((l) => `<p><strong>${escapeHtml(l)}</strong></p>`)
+      .join("")}</div>`;
+  }
+
+  // Déblocages frais avant impression (l'état React ne serait à jour qu'au prochain rendu).
+  async function deblocagesPourImpression(circuit: "situation" | "bons"): Promise<string[]> {
+    if (!demande) return [];
+    const liste = await fetchDeblocages(demande.id).catch(() => deblocages);
+    return lignesDeblocage(liste, circuit);
+  }
+
   // -------------------------------------------------------------------------
   // Print — Situation
   // -------------------------------------------------------------------------
@@ -801,7 +828,8 @@ export default function DetailDemandePage() {
       .join("");
 
     const headerInfoHtml = `<p><strong>Direction Technique</strong></p>
-         <p>${escapeHtml(dept)}</p>`;
+         <p>${escapeHtml(dept)}</p>
+         ${deblocagesHtml(await deblocagesPourImpression("situation"))}`;
 
     const sigs = sigsSituation;
     const isDC = dept === "DC";
@@ -829,6 +857,8 @@ export default function DetailDemandePage() {
                           gap: 16px; margin-bottom: 4px; }
             .doc-header img { width: 80px; height: 80px; object-fit: contain; flex-shrink: 0; border: 2px solid #166534; border-radius: 4px; padding: 4px; background: white; }
             .doc-header-info p { margin: 2px 0; font-size: 13px; }
+            .doc-deblocages { margin-top: 6px; text-align: center; }
+            .doc-deblocages p { font-size: 12px; margin: 2px 0; }
             .doc-date { font-size: 13px; text-align: right; white-space: nowrap; }
             .doc-title { text-align: center; font-size: 15px; font-weight: 700;
                           text-transform: uppercase; letter-spacing: 0.04em;
@@ -915,6 +945,7 @@ export default function DetailDemandePage() {
     const logoUrl = `${window.location.origin}/LOGO.webp`;
     const dateStr = new Date(demande.created_at).toLocaleDateString("fr-FR");
     const dept    = demande.departement;
+    const blocDeblocages = deblocagesHtml(await deblocagesPourImpression("bons"));
 
     const sorted = [...items].sort((a, b) =>
       (vehiculesMap[a.vehicule_id]?.zone ?? "").localeCompare(
@@ -931,7 +962,7 @@ export default function DetailDemandePage() {
     function bonHtml(dv: DemandeVehicule, num: number) {
       const v          = vehiculesMap[dv.vehicule_id];
       const itemZone   = v?.zone ?? dept;
-      const bonHeaderInfo = `<p><strong>Direction Technique</strong></p><p>${escapeHtml(itemZone)}</p><p style="text-align: center; font-size: 13px; font-weight: bold; margin: 4px 0;">Centre d'appel : 28888882</p>`;
+      const bonHeaderInfo = `<p><strong>Direction Technique</strong></p><p>${escapeHtml(itemZone)}</p><p style="text-align: center; font-size: 13px; font-weight: bold; margin: 4px 0;">Centre d'appel : 28888882</p>${blocDeblocages}`;
       const qrImg = qrMap[dv.id]
         ? `<img src="${qrMap[dv.id]}" alt="QR Code" class="bon-qr" />`
         : `<div style="width:80px;height:80px;flex-shrink:0;"></div>`;
@@ -1032,6 +1063,8 @@ export default function DetailDemandePage() {
             .bon-qr { width: 80px; height: 80px; object-fit: contain; flex-shrink: 0; border: 2px solid #166534; border-radius: 4px; padding: 4px; background: white; }
             .bon-header-info { flex: 1; text-align: center; }
             .bon-header-info p { margin: 2px 0; font-size: 13px; }
+            .doc-deblocages { margin-top: 4px; }
+            .doc-deblocages p { font-size: 11px !important; margin: 2px 0; }
             .bon-frame { border: 2px solid #1f2937; padding: 8px 14px 12px; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
             .dotted-line { border-top: 1px dashed #374151; margin: 5px 0; }
             .bon-title { text-align: center; font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 0; }
@@ -1220,7 +1253,7 @@ export default function DetailDemandePage() {
             </div>
           )}
 
-          {(isCircuitActor || isChefDeCours) && (demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
+          {voitSituations && (demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
             <>
               {dgASigneSituation ? (
                 <button
@@ -1269,8 +1302,8 @@ export default function DetailDemandePage() {
         </p>
       )}
 
-      {/* Rapport de consommation — Cellule (aide à juger avant soumission) et DG, lecture seule */}
-      {(isCellule || isDG) && (
+      {/* Rapport de consommation — écran « Rapport de consommation » (Cellule, DG par défaut), lecture seule */}
+      {voitRapportConso && (
         <RapportConsommationSection
           demande={demande}
           centreLibelle={demande.centre ? libelleCentre(demande.centre) : null}
@@ -1487,7 +1520,7 @@ export default function DetailDemandePage() {
       )}
 
       {/* Placeholder pour chef_dept / signataires non-DG en attente de validation */}
-      {(isChefDept || (isSignataire && !isDG)) &&
+      {(isChefDept || (isSignataire && !isDG) || isAuditeur) &&
         !(isChefDept && demande.statut === "en_attente") &&
         !(demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
         <div className="bg-white rounded-2xl shadow border border-gray-200 p-8 text-center text-gray-400 text-sm">
@@ -1495,8 +1528,8 @@ export default function DetailDemandePage() {
         </div>
       )}
 
-      {/* Aperçus situation + bons — pour tous les acteurs du circuit + chef_de_cours (lecture seule) */}
-      {(isCircuitActor || isChefDeCours) &&
+      {/* Aperçus situation + bons — écran « Situations » (acteurs du circuit, chef de centre, auditeur par défaut) */}
+      {voitSituations &&
        (demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
         <>
           <SignatureAction
@@ -1523,6 +1556,7 @@ export default function DetailDemandePage() {
             signatures={signaturesSituation}
             userCircuitRole={userCircuitRole}
             isLoadingSignatures={isLoadingSignatures}
+            deblocages={lignesDeblocage(deblocages, "situation")}
           />
           <BonsApercu
             demande={demande}
@@ -1530,12 +1564,13 @@ export default function DetailDemandePage() {
             signatures={signaturesBons}
             userCircuitRole={userCircuitRole}
             isLoadingSignatures={isLoadingSignatures}
+            deblocages={lignesDeblocage(deblocages, "bons")}
           />
         </>
       )}
 
-      {/* Circuit de signatures — uniquement pour les non-acteurs hors chef_de_cours (ex: station) */}
-      {!isCircuitActor && !isChefDeCours && (demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
+      {/* Circuit de signatures (avancement) — comptes sans l'écran « Situations » (ex : station) */}
+      {!voitSituations && (demande.demande_vehicules ?? []).some((dv) => dv.statut === "valide") && (
         <SignaturesSection
           signaturesSituation={signaturesSituation}
           signaturesBons={signaturesBons}
@@ -2071,7 +2106,7 @@ interface DeblocageActionProps {
   signatures: SignatureSituation[];       // les deux circuits
   qualite: QualiteDeblocage;
   isLoadingSignatures: boolean;
-  onDebloquer: (role: string, motif: string) => Promise<void>;
+  onDebloquer: (role: string, choix: ChoixMotifDeblocage) => Promise<void>;
 }
 
 const LIBELLES_CIRCUITS: Record<string, string> = { situation: "situation", bons: "bons" };
@@ -2084,6 +2119,7 @@ function DeblocageAction({
   onDebloquer,
 }: DeblocageActionProps) {
   const [roleCible, setRoleCible] = useState<string | null>(null);
+  const [typeMotif, setTypeMotif] = useState<"DEFAUT" | "AUTRE">("DEFAUT");
   const [motif, setMotif] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2096,6 +2132,7 @@ function DeblocageAction({
 
   function ouvrir(role: string) {
     setRoleCible(role);
+    setTypeMotif("DEFAUT");
     setMotif("");
     setError(null);
     setSuccess(null);
@@ -2109,14 +2146,14 @@ function DeblocageAction({
 
   async function confirmer() {
     if (!roleCible) return;
-    if (!motif.trim()) {
-      setError("Le motif est obligatoire.");
+    if (typeMotif === "AUTRE" && !motif.trim()) {
+      setError("Précisez le motif.");
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await onDebloquer(roleCible, motif.trim());
+      await onDebloquer(roleCible, typeMotif === "DEFAUT" ? { type: "DEFAUT" } : { type: "AUTRE", texte: motif.trim() });
       setSuccess(`La case « ${libelleRoleCircuit(roleCible)} » a été débloquée.`);
       setRoleCible(null);
     } catch (e: unknown) {
@@ -2175,21 +2212,44 @@ function DeblocageAction({
             <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
               Action définitive : la signature de {libelleRoleCircuit(roleCible)} sera posée en son absence.
             </p>
-            <div>
-              <label htmlFor="motif-deblocage" className="block text-sm font-medium text-gray-700 mb-1">
+            <fieldset className="space-y-2">
+              <legend className="block text-sm font-medium text-gray-700 mb-1">
                 Motif <span className="text-red-600">*</span>
+              </legend>
+              <label className="flex items-start gap-2 text-sm text-gray-800 border border-gray-200 rounded-xl px-3 py-2 cursor-pointer hover:bg-gray-50">
+                <input
+                  type="radio"
+                  name="type-motif-deblocage"
+                  checked={typeMotif === "DEFAUT"}
+                  onChange={() => setTypeMotif("DEFAUT")}
+                  className="mt-0.5 accent-amber-600"
+                />
+                <span>{MOTIF_DEBLOCAGE_PAR_DEFAUT[qualite]}</span>
               </label>
-              <textarea
-                id="motif-deblocage"
-                value={motif}
-                onChange={(e) => setMotif(e.target.value)}
-                maxLength={500}
-                rows={3}
-                autoFocus
-                className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-sm"
-                placeholder="Ex. : absent pour mission jusqu'au …"
-              />
-            </div>
+              <label className="flex items-start gap-2 text-sm text-gray-800 border border-gray-200 rounded-xl px-3 py-2 cursor-pointer hover:bg-gray-50">
+                <input
+                  type="radio"
+                  name="type-motif-deblocage"
+                  checked={typeMotif === "AUTRE"}
+                  onChange={() => setTypeMotif("AUTRE")}
+                  className="mt-0.5 accent-amber-600"
+                />
+                <span>Autre (à préciser)</span>
+              </label>
+              {typeMotif === "AUTRE" && (
+                <textarea
+                  id="motif-deblocage"
+                  aria-label="Motif du déblocage"
+                  value={motif}
+                  onChange={(e) => setMotif(e.target.value)}
+                  maxLength={500}
+                  rows={3}
+                  autoFocus
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-sm"
+                  placeholder="Ex. : absent pour mission jusqu'au …"
+                />
+              )}
+            </fieldset>
             {error && (
               <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>
             )}
@@ -2203,7 +2263,7 @@ function DeblocageAction({
               </button>
               <button
                 onClick={confirmer}
-                disabled={submitting || !motif.trim()}
+                disabled={submitting || (typeMotif === "AUTRE" && !motif.trim())}
                 className="min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl hover:from-amber-600 hover:to-amber-700 shadow text-sm font-medium disabled:opacity-50"
               >
                 {submitting ? "Déblocage en cours…" : "Confirmer le déblocage"}
@@ -2212,6 +2272,21 @@ function DeblocageAction({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// LignesDeblocage — « Signature … débloquée par … le … à … – motif », en gras
+// ---------------------------------------------------------------------------
+
+function LignesDeblocage({ lignes, className = "" }: { lignes: string[]; className?: string }) {
+  if (lignes.length === 0) return null;
+  return (
+    <div className={`space-y-0.5 text-center ${className}`}>
+      {lignes.map((ligne, i) => (
+        <p key={i} className="font-bold text-gray-900">{ligne}</p>
+      ))}
     </div>
   );
 }
@@ -2226,6 +2301,8 @@ interface SituationApercuProps {
   signatures: SignatureSituation[];       // circuit='situation' uniquement
   userCircuitRole: string | null;
   isLoadingSignatures: boolean;
+  /** Lignes de déblocage à afficher en tête (en gras). */
+  deblocages: string[];
 }
 
 function SituationApercu({
@@ -2234,6 +2311,7 @@ function SituationApercu({
   signatures,
   userCircuitRole,
   isLoadingSignatures,
+  deblocages,
 }: SituationApercuProps) {
   const items      = (demande.demande_vehicules ?? []).filter((dv) => dv.statut === "valide");
   const dept       = demande.departement;
@@ -2278,6 +2356,7 @@ function SituationApercu({
           <div className="flex-1">
             <p className="font-bold text-sm text-gray-900">Direction Technique</p>
             <p className="text-sm text-gray-600">{dept}</p>
+            <LignesDeblocage lignes={deblocages} className="text-sm mt-2" />
           </div>
           <div className="text-sm text-gray-700 text-right whitespace-nowrap flex-shrink-0">
             Date : {today}
@@ -2400,6 +2479,8 @@ interface BonsApercuProps {
   signatures: SignatureSituation[];       // circuit='bons' uniquement
   userCircuitRole: string | null;
   isLoadingSignatures: boolean;
+  /** Lignes de déblocage à afficher en tête (en gras). */
+  deblocages: string[];
 }
 
 function BonsApercu({
@@ -2408,6 +2489,7 @@ function BonsApercu({
   signatures,
   userCircuitRole,
   isLoadingSignatures,
+  deblocages,
 }: BonsApercuProps) {
   const items   = (demande.demande_vehicules ?? []).filter((dv) => dv.statut === "valide");
   const dept    = demande.departement;
@@ -2473,6 +2555,7 @@ function BonsApercu({
                   <div className="flex-1">
                     <p className="font-bold">Direction Technique</p>
                     <p className="text-gray-600">{bonZone}</p>
+                    <LignesDeblocage lignes={deblocages} className="mt-1" />
                   </div>
                   {qrUrls[dv.id] && (
                     <div className="flex-shrink-0 text-center">

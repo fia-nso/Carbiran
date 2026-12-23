@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAuth, requireRole, denyRole } from '../middleware/auth'
+import { requireAuth, denyRole, requireEcran } from '../middleware/auth'
 import {
   getBon,
   getDemandes,
@@ -15,17 +15,19 @@ import {
 const router = Router()
 
 router.get('/bons/:dvId',                getBon)
-// DMG (Direction des Moyens Généraux) : aucun accès aux demandes.
-const noDmg = denyRole('dmg')
+// Écran « Demandes » (page Permissions) : sans lui, 403 sur toutes les routes
+// (c'est le cas du DMG). L'auditeur consulte mais n'écrit jamais.
+const ecranDemandes = requireEcran('demandes')
+const ecriture = [ecranDemandes, denyRole('auditeur')]
 
-router.get('/',                          requireAuth, noDmg, getDemandes)
-// Rapport de consommation : Cellule (Admin, MENAGER) et DG (signataire directeur_general, vérifié dans le service).
-router.get('/:id/historique-vehicules',  requireAuth, requireRole('Admin', 'MENAGER', 'signataire'), getHistoriqueVehicules)
-router.get('/:id',                       requireAuth, noDmg, getDemande)
-router.post('/',                         requireAuth, noDmg, postDemande)
-router.patch('/:id',                     requireAuth, noDmg, patchDemande)
-router.delete('/:id',                    requireAuth, noDmg, deleteDemande)
-router.patch('/:id/vehicules',           requireAuth, noDmg, replaceDemandeVehicules)
-router.patch('/:id/vehicules/:dvId',     requireAuth, noDmg, patchDemandeVehicule)
+router.get('/',                          requireAuth, ecranDemandes, getDemandes)
+// Rapport de consommation : écran « Rapport de consommation », limité aux demandes visibles par le compte.
+router.get('/:id/historique-vehicules',  requireAuth, requireEcran('rapport_conso'), getHistoriqueVehicules)
+router.get('/:id',                       requireAuth, ecranDemandes, getDemande)
+router.post('/',                         requireAuth, ...ecriture, postDemande)
+router.patch('/:id',                     requireAuth, ...ecriture, patchDemande)
+router.delete('/:id',                    requireAuth, ...ecriture, deleteDemande)
+router.patch('/:id/vehicules',           requireAuth, ...ecriture, replaceDemandeVehicules)
+router.patch('/:id/vehicules/:dvId',     requireAuth, ...ecriture, patchDemandeVehicule)
 
 export default router

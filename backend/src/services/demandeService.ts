@@ -12,6 +12,8 @@ import type { AppRole } from '../types/index'
 import { evaluerConsommation } from './consommation'
 import { getUserCentre } from '../lib/userCentre'
 import { normaliserCodeCentre } from './centreService'
+import { vehiculeDansDepartement } from '../lib/perimetre'
+import { listerDeblocages } from './deblocageService'
 
 function demandeRepo() {
   return AppDataSource.getRepository(Demande)
@@ -77,15 +79,7 @@ async function ecrireJournalValidation(
   return em.save(Ravitaillement, ligne)
 }
 
-/** Départements « connus » : tout véhicule hors de cette liste relève du département « Autre ». */
-const DEPARTEMENTS_CONNUS = ['zone a', 'zone b', 'rx&sys', 'fo', 'cpde', 'dc']
-const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
-
-/** Le département d'un véhicule = son champ `zone` (même règle que le front). */
-export function vehiculeDansDepartement(zoneVehicule: string | null | undefined, departement: string): boolean {
-  if (norm(departement) === 'autre') return !DEPARTEMENTS_CONNUS.includes(norm(zoneVehicule))
-  return norm(zoneVehicule) === norm(departement)
-}
+export { vehiculeDansDepartement }
 
 /**
  * Vérifie que tous les véhicules existent et appartiennent au département ET au centre donnés.
@@ -159,6 +153,10 @@ function applyAccessFilter(
       break
     case 'responsable_station_viewer':
       qb.andWhere("d.statut IN ('validee_dept', 'validee_station', 'validee_cellule')")
+      break
+    case 'auditeur':
+      // Auditeur : exactement les demandes de la DF (situation soumise), sans périmètre.
+      qb.andWhere('d.situation_soumise = true')
       break
     case 'signataire':
       if (circuitRole === 'directeur_commercial') {
@@ -264,6 +262,13 @@ export class DemandeService {
       demande_vehicules: d.demande_vehicules ?? [],
       signatures: sigsByDemande[d.id] ?? [],
     }))
+  }
+
+  /** Vrai si la demande existe et entre dans le périmètre du compte (même filtre que la liste). */
+  async estVisible(id: string, role: AppRole, userId: string, departement: string | null, circuitRole: string | null = null) {
+    const qb = demandeRepo().createQueryBuilder('d').select('d.id').where('d.id = :id', { id })
+    applyAccessFilter(qb, role, userId, departement, circuitRole, await centrePourFiltre(role, userId))
+    return (await qb.getCount()) > 0
   }
 
   async findById(id: string, role: AppRole, userId: string, departement: string | null, circuitRole: string | null = null) {
@@ -601,14 +606,15 @@ export class DemandeService {
    *
    * On ne rend AUCUN jugement (normal/anormal) : uniquement les chiffres bruts et
    * un statut de calcul pour que la Cellule décide elle-même. Lecture seule.
-   * Réservé à Admin et MENAGER (la Cellule) — le contrôle d'accès est fait ici.
+   * Accès : écran « Rapport de consommation » (route) + périmètre de la demande (ici).
    */
-  async getHistoriqueVehicules(demandeId: string, role: AppRole, circuitRole: string | null = null) {
-    const isCellule = role === 'Admin' || role === 'MENAGER'
-    const isDG = role === 'signataire' && circuitRole === 'directeur_general'
-    if (!isCellule && !isDG) {
-      throw Object.assign(new Error('Accès refusé'), { status: 403 })
-    }
+  async getHistoriqueVehicules(
+    demandeId: string,
+    user: { role: AppRole; userId: string; departement: string | null; circuitRole: string | null }
+  ) {
+    // L'écran « Rapport de consommation » est contrôlé par la route ; ici, le
+    // périmètre : seulement une demande que le compte peut voir.
+    if (!(await this.estVisible(demandeId, user.role, user.userId, user.departement, user.circuitRole))) return null
 
     const demande = await demandeRepo().findOne({
       where: { id: demandeId },
@@ -731,6 +737,7 @@ export class DemandeService {
         : '—',
       bonNum: idx >= 0 ? idx + 1 : 1,
       signatures,
+      deblocages: (await listerDeblocages(dv.demande_id, 'bons')).map((d) => d.texte),
     }
   }
 }

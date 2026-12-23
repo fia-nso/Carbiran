@@ -6,6 +6,8 @@ import { Demande } from '../entities/Demande'
 import { DemandeVehicule } from '../entities/DemandeVehicule'
 import { User } from '../entities/User'
 import { ActivityLog } from '../entities/ActivityLog'
+import { DeblocageSignature } from '../entities/DeblocageSignature'
+import { resoudreMotif } from './deblocageService'
 import type { EntityManager } from 'typeorm'
 import {
   CircuitName,
@@ -39,6 +41,10 @@ const LIBELLES_ROLES: Record<string, string> = {
 
 function libelleRole(role: string): string {
   return LIBELLES_ROLES[role] ?? role
+}
+
+function tronquer(texte: string, max: number): string {
+  return texte.length <= max ? texte : texte.slice(0, max - 1) + '…'
 }
 
 function httpError(status: number, message: string) {
@@ -156,13 +162,17 @@ export class SignatureService {
    * circuits manquants, et journalise l'action (qui, quand, quelle case,
    * quels circuits, motif). N'est permis que pour le prochain signataire attendu.
    */
-  async debloquerSignature(demandeId: string, roleCible: string, motifBrut: string, user: JwtPayload) {
+  async debloquerSignature(
+    demandeId: string,
+    roleCible: string,
+    choixMotif: { motif_type?: unknown; motif?: unknown },
+    user: JwtPayload
+  ) {
     const qualite = getQualiteDeblocage(user.role, user.circuit_role)
     if (!qualite) throw httpError(403, "Vous n'êtes pas autorisé à débloquer une signature.")
 
-    const motif = motifBrut.trim()
-    if (!motif) throw httpError(400, 'Le motif du déblocage est obligatoire.')
-    if (motif.length > 500) throw httpError(400, 'Le motif ne doit pas dépasser 500 caractères.')
+    // Motif par défaut (DG / Cellule) construit par le serveur, ou « Autre » avec texte obligatoire.
+    const motif = resoudreMotif(qualite, choixMotif.motif_type, choixMotif.motif)
 
     if (!peutDebloquerRole(qualite, roleCible)) {
       throw httpError(403, `Vous ne pouvez pas débloquer la case « ${libelleRole(roleCible)} ».`)
@@ -214,7 +224,7 @@ export class SignatureService {
         )
       )
 
-      await em.save(
+      const log = await em.save(
         em.create(ActivityLog, {
           user_id: user.sub,
           user_email: user.email,
@@ -222,10 +232,13 @@ export class SignatureService {
           action: 'DEBLOCAGE',
           target_table: 'signatures_situation',
           target_id: demandeId,
-          description:
+          // description : varchar(255) ; le motif complet est dans metadata et deblocages_signature.
+          description: tronquer(
             `Déblocage de la case « ${libelleRole(roleCible)} » (${etat.manquants.join(' + ')}) ` +
             `par ${qualite === 'DG' ? 'le DG' : 'la Cellule CSÉ'} — signature de ${absent.email} posée en son absence. ` +
             `Motif : ${motif}`,
+            255
+          ),
           before_data: null,
           after_data: null,
           metadata: {
@@ -241,13 +254,29 @@ export class SignatureService {
         })
       )
 
+      // Trace affichée en tête de la situation et des bons : même transaction que les signatures.
+      const deblocage = await em.save(
+        em.create(DeblocageSignature, {
+          demande_id: demandeId,
+          role_debloque: roleCible,
+          signataire_id: absent.id,
+          signataire_email: absent.email,
+          debloque_par_id: user.sub,
+          debloque_par_email: user.email,
+          qualite,
+          circuits: etat.manquants,
+          motif,
+          source_log_id: log.id,
+        })
+      )
+
       const avant = getRolesPouvantSigner(existantes, departement)
       const toutes = [...existantes, ...signatures]
       const aNotifier: RoleANotifier[] = [...getRolesPouvantSigner(toutes, departement)]
         .filter((r) => !avant.has(r))
         .map((r) => ({ role: r, manquants: getEtatSignature(toutes, departement, r).manquants }))
 
-      return { signatures, departement, aNotifier }
+      return { signatures, departement, aNotifier, deblocage, qualite, signataireId: absent.id }
     })
   }
 

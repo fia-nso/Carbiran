@@ -5,6 +5,12 @@ import { User } from '../entities/User'
 import type { JwtPayload } from '../types/index'
 import { CentreService } from './centreService'
 import { roleExigeCentre } from '../lib/userCentre'
+import { UserEcran } from '../entities/UserEcran'
+import { ECRANS, ecransParDefaut, voitToutParRole } from '../lib/ecrans'
+import type { Ecran } from '../lib/ecrans'
+import { getEcrans, remplacerEcrans } from './ecranService'
+
+type Auteur = { sub: string; email: string }
 
 const centreService = new CentreService()
 
@@ -77,22 +83,36 @@ export class AuthService {
         circuit_role: user.circuit_role,
         centre: user.centre,
         notification_email: user.notification_email,
+        ecrans: await getEcrans(user.id, user.role),
       },
     }
   }
 
   async getMe(userId: string) {
-    return repo().findOne({
+    const user = await repo().findOne({
       where: { id: userId },
       select: USER_PUBLIC_SELECT,
     })
+    return user ? { ...user, ecrans: await getEcrans(user.id, user.role) } : null
   }
 
   async getAll() {
-    return repo().find({
-      select: { ...USER_PUBLIC_SELECT, created_at: true },
-      order: { nom: 'ASC', prenom: 'ASC' },
-    })
+    const [users, rows] = await Promise.all([
+      repo().find({
+        select: { ...USER_PUBLIC_SELECT, created_at: true },
+        order: { nom: 'ASC', prenom: 'ASC' },
+      }),
+      AppDataSource.getRepository(UserEcran).find(),
+    ])
+    const parUser = new Map<string, Set<string>>()
+    for (const r of rows) {
+      if (!parUser.has(r.user_id)) parUser.set(r.user_id, new Set())
+      parUser.get(r.user_id)!.add(r.ecran)
+    }
+    return users.map((u) => ({
+      ...u,
+      ecrans: voitToutParRole(u.role) ? [...ECRANS] : ECRANS.filter((e) => parUser.get(u.id)?.has(e)),
+    }))
   }
 
   async create(data: {
@@ -105,24 +125,34 @@ export class AuthService {
     circuit_role?: string | null
     centre?: string | null
     notification_email?: string | null
-  }) {
+  }, ecrans: Ecran[] | null, auteur: Auteur) {
     const centre = await validerCentreUtilisateur(data.role, data.centre)
     const hash = await bcrypt.hash(data.password, 10)
-    const user = repo().create({
-      email: data.email.toLowerCase().trim(),
-      password_hash: hash,
-      role: data.role,
-      nom: data.nom ?? null,
-      prenom: data.prenom ?? null,
-      departement: data.departement ?? null,
-      circuit_role: data.circuit_role ?? null,
-      centre,
-      notification_email: data.notification_email ?? null,
+    return AppDataSource.manager.transaction(async (em) => {
+      const user = em.create(User, {
+        email: data.email.toLowerCase().trim(),
+        password_hash: hash,
+        role: data.role,
+        nom: data.nom ?? null,
+        prenom: data.prenom ?? null,
+        departement: data.departement ?? null,
+        circuit_role: data.circuit_role ?? null,
+        centre,
+        notification_email: data.notification_email ?? null,
+      })
+      const saved = await em.save(User, user)
+      // Sans choix explicite : les écrans par défaut du rôle.
+      await remplacerEcrans(em, saved, ecrans ?? ecransParDefaut(saved.role, saved.circuit_role), auteur, 'creation')
+      return saved
     })
-    return repo().save(user)
   }
 
-  async update(id: string, fields: Partial<Omit<User, 'id' | 'created_at' | 'updated_at'>>) {
+  async update(
+    id: string,
+    fields: Partial<Omit<User, 'id' | 'created_at' | 'updated_at'>>,
+    ecrans: Ecran[] | null = null,
+    auteur: Auteur | null = null
+  ) {
     // Si le rôle ou le centre change, on revalide le couple final (rôle, centre).
     if ('role' in fields || 'centre' in fields) {
       const actuel = await repo().findOne({ where: { id }, select: { id: true, role: true, centre: true } })
@@ -131,11 +161,17 @@ export class AuthService {
       const centre = 'centre' in fields ? fields.centre : actuel.centre
       fields = { ...fields, centre: await validerCentreUtilisateur(role, centre, actuel.centre) }
     }
-    await repo().update(id, fields)
-    return repo().findOne({
-      where: { id },
-      select: USER_PUBLIC_SELECT,
+    const user = await AppDataSource.manager.transaction(async (em) => {
+      if (Object.keys(fields).length > 0) await em.update(User, id, fields)
+      const apres = await em.findOne(User, { where: { id }, select: USER_PUBLIC_SELECT })
+      if (!apres) return null
+      // Écrans envoyés : remplacés et journalisés. Passage en Admin / MENAGER : lignes retirées (ils voient tout).
+      if (auteur && (ecrans || voitToutParRole(apres.role))) {
+        await remplacerEcrans(em, apres, ecrans ?? [], auteur, 'modification')
+      }
+      return apres
     })
+    return user ? { ...user, ecrans: await getEcrans(user.id, user.role) } : null
   }
 
   async changePassword(userId: string, currentPassword: string, newPassword: string) {
@@ -155,7 +191,10 @@ export class AuthService {
   }
 
   async delete(id: string): Promise<boolean> {
-    const result = await repo().delete(id)
-    return (result.affected ?? 0) > 0
+    return AppDataSource.manager.transaction(async (em) => {
+      await em.delete(UserEcran, { user_id: id })
+      const result = await em.delete(User, id)
+      return (result.affected ?? 0) > 0
+    })
   }
 }

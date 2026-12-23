@@ -7,7 +7,8 @@ export type AppRole =
   | 'responsable_station'
   | 'responsable_station_viewer'
   | 'signataire'
-  | 'dmg';
+  | 'dmg'
+  | 'auditeur';
 
 export type StatutDemande =
   | 'en_attente'

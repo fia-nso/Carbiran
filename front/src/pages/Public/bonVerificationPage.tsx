@@ -79,6 +79,8 @@ interface BonData {
   date: string;
   bonNum: number;
   signatures: { role: string; signature_url: string | null; signe_le: string }[];
+  /** Déblocages de signature sur les bons (lignes affichées en gras en tête). */
+  deblocages?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +155,9 @@ export default function BonVerificationPage() {
             <p className="font-bold text-gray-900 text-sm sm:text-base leading-snug">{dirLine1}</p>
             <p className="text-gray-600 text-xs sm:text-sm mt-1 leading-snug">{dirLine2}</p>
             <p className="font-bold text-gray-800 text-xs sm:text-sm mt-2">Centre d'appel : 28888882</p>
+            {(bon.deblocages ?? []).map((ligne, i) => (
+              <p key={i} className="font-bold text-gray-900 text-xs sm:text-sm mt-2 leading-snug">{ligne}</p>
+            ))}
           </div>
           <div className="w-20 sm:w-28 flex-shrink-0" />
         </div>

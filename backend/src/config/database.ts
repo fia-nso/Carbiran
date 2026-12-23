@@ -10,6 +10,8 @@ import { Signature } from '../entities/Signature'
 import { SignatureUtilisateur } from '../entities/SignatureUtilisateur'
 import { ActivityLog } from '../entities/ActivityLog'
 import { Centre } from '../entities/Centre'
+import { UserEcran } from '../entities/UserEcran'
+import { DeblocageSignature } from '../entities/DeblocageSignature'
 
 export const AppDataSource = new DataSource({
   type: 'mysql',
@@ -32,6 +34,8 @@ export const AppDataSource = new DataSource({
     SignatureUtilisateur,
     ActivityLog,
     Centre,
+    UserEcran,
+    DeblocageSignature,
   ],
   migrations: ['src/migrations/*.ts'],
 })
