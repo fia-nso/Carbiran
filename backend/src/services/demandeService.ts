@@ -1,10 +1,12 @@
-import { In, SelectQueryBuilder } from 'typeorm'
+import { EntityManager, In, SelectQueryBuilder } from 'typeorm'
 import { AppDataSource } from '../config/database'
 import { Demande } from '../entities/Demande'
 import { DemandeVehicule } from '../entities/DemandeVehicule'
 import { Signature } from '../entities/Signature'
 import { SignatureUtilisateur } from '../entities/SignatureUtilisateur'
 import { Vehicule } from '../entities/Vehicule'
+import { Ravitaillement } from '../entities/Ravitaillement'
+import { Centre } from '../entities/Centre'
 import { LogService } from './logService'
 import type { AppRole } from '../types/index'
 import { evaluerConsommation } from './consommation'
@@ -21,6 +23,58 @@ function dvRepo() {
 
 function httpError(status: number, message: string): Error {
   return Object.assign(new Error(message), { status })
+}
+
+/** Même conversion que `toNumber` du front (lib/numbers.ts) : vide / invalide → 0. */
+function versNombre(value: unknown): number {
+  if (value == null || value === '') return 0
+  const n = typeof value === 'number' ? value : Number(String(value).replace(',', '.'))
+  return Number.isFinite(n) ? n : 0
+}
+
+/** Date du jour au format AAAA-MM-JJ, en UTC : identique à `new Date().toISOString().split("T")[0]` du front. */
+export function dateJournalDuJour(now: Date = new Date()): string {
+  return now.toISOString().split('T')[0]!
+}
+
+export const COMMENTAIRE_VALIDATION_CELLULE = 'Ravitaillement validé par la Cellule CSÉ'
+
+/**
+ * Écrit, avec l'entity manager de la transaction en cours, la ligne du journal
+ * ravitaillements_vehicules correspondant à la validation Cellule d'un véhicule.
+ * Reprend exactement les valeurs qu'envoyait le front (POST /ravitaillements) :
+ * montant / litres / kilométrage du bon (vide → 0), date du jour UTC, centre de
+ * la demande (vérifié dans `centres`) ou, à défaut, centre actuel du véhicule.
+ */
+async function ecrireJournalValidation(
+  em: EntityManager,
+  demandeId: string,
+  dv: DemandeVehicule
+): Promise<Ravitaillement> {
+  const demande = await em.findOne(Demande, { where: { id: demandeId }, select: { id: true, centre: true } })
+  if (!demande) throw new Error(`Demande ${demandeId} introuvable`)
+
+  let centre = normaliserCodeCentre(demande.centre)
+  if (centre) {
+    if (!(await em.findOne(Centre, { where: { code: centre }, select: { code: true } }))) {
+      throw new Error(`Centre inconnu : ${centre}`)
+    }
+  } else {
+    const vehicule = await em.findOne(Vehicule, { where: { id: dv.vehicule_id }, select: { id: true, centre: true } })
+    if (!vehicule) throw new Error(`Véhicule ${dv.vehicule_id} introuvable`)
+    centre = vehicule.centre ? vehicule.centre.trim().toUpperCase() : null
+  }
+
+  const ligne = em.create(Ravitaillement, {
+    date: dateJournalDuJour(),
+    vehicule_id: dv.vehicule_id,
+    montant_ravitaille: String(versNombre(dv.montant)),
+    n_liter: String(versNombre(dv.n_liter)),
+    kilometrage: String(versNombre(dv.kilometrage)),
+    commentaire: COMMENTAIRE_VALIDATION_CELLULE,
+    centre,
+  })
+  return em.save(Ravitaillement, ligne)
 }
 
 /** Départements « connus » : tout véhicule hors de cette liste relève du département « Autre ». */
@@ -480,6 +534,11 @@ export class DemandeService {
     }
 
     if (role === 'responsable_station') {
+      // La station saisit ses valeurs et peut seulement passer le véhicule à
+      // 'ravitaille'. Valider, refuser ou renvoyer relève de la Cellule.
+      if (fields.statut !== undefined && fields.statut !== 'ravitaille') {
+        throw httpError(403, 'Accès refusé — seule la Cellule peut valider ou refuser un véhicule')
+      }
       // La station ne saisit que sur les demandes de son centre.
       const [userCentre, demande] = await Promise.all([
         getUserCentre(userId),
@@ -492,11 +551,29 @@ export class DemandeService {
     }
 
     return AppDataSource.manager.transaction(async (em) => {
-      const dv = await em.findOne(DemandeVehicule, { where: { id: dvId, demande_id: demandeId } })
+      // Verrou de ligne (SELECT … FOR UPDATE) : deux validations simultanées du
+      // même véhicule ne peuvent pas écrire deux lignes au journal.
+      const dv = await em.findOne(DemandeVehicule, {
+        where: { id: dvId, demande_id: demandeId },
+        lock: { mode: 'pessimistic_write' },
+      })
       if (!dv) throw Object.assign(new Error('Véhicule de demande introuvable'), { status: 404 })
+
+      const devientValide = fields.statut === 'valide' && dv.statut !== 'valide'
 
       Object.assign(dv, fields)
       const saved = await em.save(DemandeVehicule, dv)
+
+      // Validation Cellule : la ligne du journal ravitaillements_vehicules est
+      // écrite dans CETTE transaction. Si elle échoue, rien n'est validé.
+      if (devientValide) {
+        try {
+          await ecrireJournalValidation(em, demandeId, saved)
+        } catch (err) {
+          console.error('[validation véhicule] écriture du journal impossible', { demandeId, dvId }, err)
+          throw httpError(500, 'Validation impossible, réessayez.')
+        }
+      }
 
       if (fields.statut === 'ravitaille') {
         const allDvs = await em.find(DemandeVehicule, { where: { demande_id: demandeId } })

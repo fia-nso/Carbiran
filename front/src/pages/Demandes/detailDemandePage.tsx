@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import QRCode from "qrcode";
 import { isAxiosError } from "axios";
 import { useParams, Link } from "react-router-dom";
-import { apiGetDemande, apiUpdateDemande, apiPatchDemandeVehicule, apiCreateRavitaillement, apiGetHistoriqueVehicules, apiReplaceDemandeVehicules, apiGetVehicules } from "@/lib/api";
+import { apiGetDemande, apiUpdateDemande, apiPatchDemandeVehicule, apiGetHistoriqueVehicules, apiReplaceDemandeVehicules, apiGetVehicules } from "@/lib/api";
 import { vehiculeDansDepartement } from "@/lib/departements";
 import { useAuthContext } from "@/context/AuthProvider";
 import { useDemandes } from "@/hooks/useDemandes";
@@ -613,18 +613,9 @@ export default function DetailDemandePage() {
     setProcessing(`valider_${dv.id}`);
     setSubmitError(null);
     try {
+      // Le serveur valide le véhicule ET écrit la ligne du journal
+      // ravitaillements_vehicules dans une seule transaction (tout ou rien).
       await apiPatchDemandeVehicule(demande.id, dv.id, { statut: "valide" });
-
-      await apiCreateRavitaillement({
-        vehicule_id:        dv.vehicule_id,
-        montant_ravitaille: toNumber(dv.montant),
-        n_liter:            toNumber(dv.n_liter),
-        kilometrage:        toNumber(dv.kilometrage),
-        date:               new Date().toISOString().split("T")[0],
-        commentaire:        "Ravitaillement validé par la Cellule CSÉ",
-        // Centre de la demande (et non le centre actuel du véhicule, qui peut avoir changé).
-        ...(demande.centre ? { centre: demande.centre } : {}),
-      });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const fresh: any = await apiGetDemande(demande.id);
@@ -639,7 +630,13 @@ export default function DetailDemandePage() {
       setSuccessMap((prev) => ({ ...prev, [dv.id]: "Véhicule validé et enregistré !" }));
       await fetchDemande();
     } catch (e: unknown) {
-      setSubmitError(e instanceof Error ? e.message : "Erreur lors de la validation.");
+      setSubmitError(
+        (isAxiosError<{ error?: string }>(e) && e.response?.data?.error) ||
+        (e instanceof Error ? e.message : "Erreur lors de la validation.")
+      );
+      // Rechargement discret : l'état affiché peut être périmé (un autre membre
+      // de la Cellule a pu agir entre-temps).
+      await fetchDemande(true).catch(() => undefined);
     } finally {
       setProcessing(null);
     }

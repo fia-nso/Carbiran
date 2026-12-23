@@ -1,6 +1,10 @@
 import { Resend } from 'resend'
 
-const resend = new Resend(process.env.RESEND_API_KEY)
+// Sans clé (ex. poste de développement), le backend démarre quand même :
+// `new Resend()` sans clé lève « Missing API key » dès le chargement du module.
+// Aucun mail n'est alors envoyé, on l'indique seulement dans la console.
+const apiKey = process.env.RESEND_API_KEY?.trim()
+const resend = apiKey ? new Resend(apiKey) : null
 
 export async function sendEmail(
   to: string,
@@ -9,11 +13,16 @@ export async function sendEmail(
   departement: string,
   message: string
 ) {
+  const subject = `[RIMATEL] Signature requise — ${departement}`
+  if (!resend) {
+    console.log(`[mail désactivé] ${to} – ${subject}`)
+    return
+  }
   try {
     await resend.emails.send({
       from: 'RIMATEL Carburant <carbiran@rimatel.mr>',
       to: [to],
-      subject: `[RIMATEL] Signature requise — ${departement}`,
+      subject,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background-color: #166534; padding: 20px; text-align: center;">
